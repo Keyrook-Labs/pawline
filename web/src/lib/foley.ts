@@ -75,7 +75,8 @@ export const GESTURE_EVENTS = ["pointerdown", "pointerup", "keydown"] as const;
 /** Arm `foley` from trusted gestures on `target` (script-dispatched events don't count). Returns a cleanup. */
 export function armOnGesture(target: Pick<EventTarget, "addEventListener" | "removeEventListener">, foley: Pick<Foley, "arm">): () => void {
   const arm = (e: Event) => {
-    if (e.isTrusted) foley.arm();
+    // Escape is not a user activation (HTML spec): arming on it only draws a browser autoplay warning.
+    if (e.isTrusted && (e as KeyboardEvent).key !== "Escape") foley.arm();
   };
   for (const type of GESTURE_EVENTS) target.addEventListener(type, arm, true);
   return () => {

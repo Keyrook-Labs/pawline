@@ -20,14 +20,21 @@ export interface Assessment {
   toxinName: string;
   compound: string;
   species: "dog" | "cat";
-  weightKg: number;
-  weightLb: number;
-  amount: number;
-  unit: string;
-  mgPerUnit: number;
-  totalMg: number;
-  doseMgKg: number;
+  /** `null` only for a dose-independent exposure reported without a weight. */
+  weightKg: number | null;
+  weightLb: number | null;
+  amount: number | null;
+  unit: string | null;
+  mgPerUnit: number | null;
+  /** `null` when the toxin is dose-independent (`anyExposure`): there is no meaningful mg/kg. */
+  totalMg: number | null;
+  doseMgKg: number | null;
   formula: string;
+  amountText?: string;
+  exposureParts?: string[];
+  checklist?: Checklist;
+  erProtocol?: string[];
+  sources?: string[];
   anyExposure: boolean;
   band: string;
   expectedSigns: string;
@@ -42,6 +49,11 @@ export interface Assessment {
   revision?: number;
   note?: string;
   organ?: string;
+}
+
+export interface Checklist {
+  do: string[];
+  dont: string[];
 }
 
 export interface Clinic {
@@ -65,8 +77,9 @@ export interface CaseData {
   revision: number;
   tier: Tier;
   band: string;
-  doseMgKg: number;
-  totalMg: number;
+  doseMgKg: number | null;
+  totalMg: number | null;
+  anyExposure?: boolean;
   toxin: string;
   toxinName: string;
   compound: string;
@@ -77,9 +90,10 @@ export interface CaseData {
   owner: string | null;
   allergies: string | null;
   chronic: string | null;
-  weightKg: number;
-  weightLb: number;
+  weightKg: number | null;
+  weightLb: number | null;
   minutesSinceIngestion: number | null;
+  minutesReported?: number | null;
   symptoms: string;
   erClinicId: string;
   erClinicName: string;
@@ -189,8 +203,11 @@ export interface Snapshot {
   llm: string;
   pin: PinState;
   pet: Pet | null;
+  slots?: { species: string | null; weightKg: number | null } | null;
+  /** A feline lily case is open and the warm transfer follows the caller's next words. */
+  transferPending?: boolean;
   assessment: Assessment | null;
-  assessmentHistory: { doseMgKg: number; tier: Tier; revision: number | null }[];
+  assessmentHistory: { doseMgKg: number | null; tier: Tier; revision: number | null }[];
   clinics: Clinic[];
   recommendedClinic: Clinic | null;
   case: CaseData | null;

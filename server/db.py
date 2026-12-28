@@ -96,7 +96,7 @@ SEED_PETS = [
     },
     {
         "pin": "6280", "name": "Mochi", "species": "cat", "breed": "Domestic Shorthair", "sex": "female",
-        "weight_lb": 9.5, "weight_kg": 4.31, "age_label": "4 years", "owner_name": "Carlos Mendez",
+        "weight_lb": 9.3, "weight_kg": 4.2, "age_label": "4 years", "owner_name": "Carlos Mendez",
         "owner_phone": None, "allergies": None, "chronic": "Mild asthma", "clinic": "Northgate Family Vet",
     },
 ]
@@ -155,6 +155,8 @@ class Database:
     def _seed(self, conn: sqlite3.Connection) -> None:
         for pin, name in RETIRED_SEED_PETS:
             conn.execute("DELETE FROM pets WHERE pin = ? AND name = ?", (pin, name))
+        # v2.2 re-weighed Mochi (4.31 → 4.2 kg): drop the stale seed row so the insert below restores it.
+        conn.execute("DELETE FROM pets WHERE pin = '6280' AND name = 'Mochi' AND weight_kg = 4.31")
         for clinic_id in RETIRED_SEED_CLINICS:
             conn.execute("DELETE FROM clinics WHERE id = ?", (clinic_id,))
         for pet in SEED_PETS:

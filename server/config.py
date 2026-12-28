@@ -26,6 +26,8 @@ class Settings:
     allowed_origins: list[str] = field(default_factory=list)
     console_api_key: str | None = None
     token_rate_limit_per_hour: int = 10
+    # Silence after the feline-lily exposure question before the call is transferred anyway.
+    transfer_hold_seconds: float = 45.0
 
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None

@@ -21,13 +21,25 @@ function plural(n: number, unit: string): string {
   return `${fmtDose(n)} ${n === 1 || u.endsWith("s") ? u : `${u}s`}`;
 }
 
+/** Lily exposures (and grapes) have no mg/kg: the tier comes from contact alone. */
+export function isDoseIndependent(a: Assessment): boolean {
+  return a.anyExposure || a.doseMgKg === null;
+}
+
 /** One-line plain-English case summary, e.g. "2 bars of 70% dark chocolate (684 mg theobromine) · Ingested ~15 min ago · …". */
 export function heroSummary(a: Assessment | null, c: CaseData | null): string[] {
   if (!a) return [];
-  const amount = c?.amount || plural(a.amount, a.unit);
-  const parts = [a.anyExposure ? `${amount} of ${a.toxinName}` : `${amount} of ${a.toxinName} (${Math.round(a.totalMg)} mg ${a.compound})`];
+  const amount = c?.amount || a.amountText || (a.amount === null ? "amount not reported" : plural(a.amount, a.unit ?? ""));
+  const lily = a.toxin === "lilies";
+  const parts = [
+    lily
+      ? `True lily: ${amount}`
+      : a.anyExposure || a.totalMg === null
+        ? `${amount} of ${a.toxinName}`
+        : `${amount} of ${a.toxinName} (${Math.round(a.totalMg)} mg ${a.compound})`,
+  ];
   const mins = a.minutesSinceIngestion ?? c?.minutesSinceIngestion ?? null;
-  if (mins !== null && Number.isFinite(mins)) parts.push(`Ingested ~${Math.max(0, Math.round(mins))} min ago`);
+  if (mins !== null && Number.isFinite(mins)) parts.push(`${lily ? "First contact" : "Ingested"} ~${Math.max(0, Math.round(mins))} min ago`);
   if (c?.erBayCode && c.erClinicName) parts.push(`Bay ${c.erBayCode} held at ${c.erClinicName}`);
   return parts;
 }
@@ -37,6 +49,7 @@ export function emesisCallout(a: Assessment | null): { text: string; crit: boole
   if (!e) return null;
   const blocked = e.contraindications.filter((x) => !x.startsWith("Hydrogen")).length > 0;
   if (blocked) return { text: "Emesis contraindicated", crit: true };
+  if (a.species === "cat") return { text: "No home emesis · vet decontamination only", crit: true };
   if (e.vetMayConsider) return { text: `Emesis vet-directed only · ${e.windowRemainingMin ?? "?"} min window`, crit: false };
   return { text: "Do not induce vomiting at home", crit: false };
 }
@@ -62,18 +75,20 @@ export function ClinicalHero({ assessment: a, caseData: c, pet, previousDose = n
 
   return (
     <section className="hero" aria-label="Clinical summary">
-      <span className={`status-pill tone-${tone}`}>
-        <i aria-hidden />
-        {pill}
-      </span>
-      <h1 className="hero-title">{title}</h1>
+      <div className="hero-head">
+        <h1 className="hero-title">{title}</h1>
+        <span className={`status-pill tone-${tone}`}>
+          <i aria-hidden />
+          {pill}
+        </span>
+      </div>
 
       <div className="hero-row">
         <div className="figure">
           <span className="figure-num" data-testid="dose">
-            {a ? (a.anyExposure ? "Any" : fmtDose(a.doseMgKg)) : "—"}
+            {a ? (a.anyExposure || a.doseMgKg === null ? "Any" : fmtDose(a.doseMgKg)) : "—"}
           </span>
-          <span className="figure-unit">{a?.anyExposure ? "exposure" : "mg/kg"}</span>
+          <span className="figure-unit">{a && isDoseIndependent(a) ? "exposure" : "mg/kg"}</span>
         </div>
         <div className="hero-summary">
           {summary.length ? (
@@ -116,7 +131,7 @@ export function DoseSpectrum({
   previousRevision?: number | null;
 }) {
   const bands = a?.bands?.length ? a.bands : DEFAULT_BANDS;
-  const any = a?.anyExposure ?? false;
+  const any = !!a && isDoseIndependent(a);
   const dose = a && !any ? a.doseMgKg : null;
   const prev = !any && previousDose !== null && previousDose !== dose ? previousDose : null;
   const max = any ? 1 : scaleMaxFor(bands, dose, prev);
@@ -124,15 +139,19 @@ export function DoseSpectrum({
   const ticks = any ? [] : ticksFor(bands, max);
   const x = dose !== null ? valueToX(dose, max, 0, 100) : null;
   const px = prev !== null ? valueToX(prev, max, 0, 100) : null;
-  const active = a && !any ? bandAt(bands, a.doseMgKg).label : null;
+  const active = dose !== null ? bandAt(bands, dose).label : null;
   const rev = a?.revision ?? null;
   const background = any ? "linear-gradient(90deg, #E05A3F 0%, #C0312B 100%)" : spectrumGradient(bands, max);
 
   return (
-    <div className="spectrum" role="img" aria-label={a ? `${any ? "Any exposure" : `${fmtDose(a.doseMgKg)} mg/kg`}, ${sentenceCase(a.band)}` : "No dose calculated"}>
+    <div className="spectrum" role="img" aria-label={a ? `${dose === null ? "Any exposure" : `${fmtDose(dose)} mg/kg`}, ${sentenceCase(a.band)}` : "No dose calculated"}>
       <div className="spectrum-head">
         <span className="spectrum-title">
-          {a ? (any ? `${a.toxinName} in a ${a.species}: dose-independent` : `${sentenceCase(a.compound)} dose in a ${a.species}`) : "Reference: theobromine in dogs"}
+          {a
+            ? any
+              ? `${a.toxinName.charAt(0).toUpperCase()}${a.toxinName.slice(1)} in a ${a.species}: dose-independent`
+              : `${sentenceCase(a.compound)} dose in a ${a.species}`
+            : "Reference: theobromine in dogs"}
         </span>
         {prev !== null && dose !== null ? (
           <span className="delta" data-testid="dose-jump">

@@ -45,7 +45,13 @@ export function PatientCard({ pet, caseData: c }: Props) {
           <p className="patient-owner">No clinic record on file</p>
         </div>
         <p className="patient-meta">
-          <span className="num">{c.weightLb.toFixed(1)} lb</span> · weight reported by caller
+          {c.weightLb === null ? (
+            "Weight not reported"
+          ) : (
+            <>
+              <span className="num">{c.weightLb.toFixed(1)} lb</span> · weight reported by caller
+            </>
+          )}
         </p>
       </section>
     );

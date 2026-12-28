@@ -11,6 +11,11 @@ interface Props {
 
 export const MAX_DIFF_ROWS = 3;
 
+const LILY_LABELS: Record<string, string> = { amount: "Exposure", minutesReported: "First contact" };
+
+/** Short enough to share the header with the case ID and the tier pill. */
+const STATUS_TEXT: Record<string, string> = { HANDOFF: "handed off", HANDOFF_PENDING: "bay held" };
+
 /** "Triage level" → "triage level", while "ER bay" keeps its acronym. */
 const midSentence = (label: string) => (/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1));
 
@@ -18,9 +23,11 @@ const midSentence = (label: string) => (/^[A-Z]{2}/.test(label) ? label : label.
 export function caseSummary(c: CaseData | null, pet: Pet | null): { story: string; owner: string | null } | null {
   const allergy = (a: string | null | undefined) => (a ? ` · allergy: ${a}` : "");
   if (c) {
-    const who = c.petName ? `${c.petName}, a ${c.weightLb.toFixed(0)} lb ${(c.breed ?? c.species).toLowerCase()},` : `An unverified ${c.weightLb.toFixed(0)} lb ${c.species}`;
+    const lb = c.weightLb === null ? "" : `${c.weightLb.toFixed(0)} lb `;
+    const who = c.petName ? `${c.petName}, a ${lb}${(c.breed ?? c.species).toLowerCase()},` : `An unverified ${lb}${c.species}`;
     const signs = c.symptoms && c.symptoms !== "none reported" ? ` and now shows ${c.symptoms}` : "";
-    return { story: `${who} ate ${c.amount} of ${c.toxinName}${signs}.`, owner: c.owner ? `Owner ${c.owner}${allergy(c.allergies)}.` : null };
+    const what = c.toxin === "lilies" ? `had a true-lily exposure: ${c.amount}` : `ate ${c.amount} of ${c.toxinName}`;
+    return { story: `${who} ${what}${signs}.`, owner: c.owner ? `Owner ${c.owner}${allergy(c.allergies)}.` : null };
   }
   if (pet) {
     return {
@@ -33,7 +40,10 @@ export function caseSummary(c: CaseData | null, pet: Pet | null): { story: strin
 
 export function CaseCard({ caseData: c, pet, assessment: a, revisions }: Props) {
   const diff = latestDiff(revisions);
-  const ranked = diff ? rankDiffRows(diff.rows) : [];
+  // A lily is touched, licked or groomed off the fur, so its rows aren't about "amount eaten".
+  const lily = c?.toxin === "lilies";
+  const rows = diff ? diff.rows.map((r) => (lily && LILY_LABELS[r.field] ? { ...r, label: LILY_LABELS[r.field] } : r)) : [];
+  const ranked = rankDiffRows(rows);
   const shown = ranked.slice(0, MAX_DIFF_ROWS);
   // Total milligrams follows from substance and amount, so it isn't listed again.
   const rest = ranked.slice(MAX_DIFF_ROWS).filter((r) => r.field !== "totalMg");
@@ -45,7 +55,7 @@ export function CaseCard({ caseData: c, pet, assessment: a, revisions }: Props) 
         <div className="case-title">
           <h2>{c ? `Case ${c.caseId}` : "Triage case"}</h2>
           <span className="case-sub">
-            {c ? `Rev ${c.revision} · ${c.status === "HANDOFF" ? "handed off" : c.status.toLowerCase().replace(/_/g, " ")}` : "Opens once the dose is known"}
+            {c ? `Rev ${c.revision} · ${STATUS_TEXT[c.status] ?? c.status.toLowerCase().replace(/_/g, " ")}` : "Opens once the dose is known"}
           </span>
         </div>
         {c && <span className={`soft-pill tone-${TIER_TONE[c.tier]}`}>{TIER_LABEL[c.tier]}</span>}

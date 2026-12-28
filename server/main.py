@@ -242,8 +242,8 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
     @app.websocket("/ws/relay")
     async def ws_relay(ws: WebSocket) -> None:
         sim = ws.query_params.get("sim") == "1"
-        # The guided replay only exists on the browser simulator; `demo=1` is ignored on real calls.
-        demo = sim and ws.query_params.get("demo") == "1"
+        # The guided replays (1 = Biscuit, 2 = Mochi) only exist on the browser simulator; ignored on real calls.
+        demo = sim and ws.query_params.get("demo") in {"1", "2"}
         if sim and not settings.allow_simulator:
             await ws.close(code=1008)
             return
@@ -260,7 +260,16 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         store = Database(":memory:") if demo else db
         try:
             while True:
-                raw = await ws.receive_text()
+                if session is not None and session.transfer_pending:
+                    try:
+                        raw = await asyncio.wait_for(ws.receive_text(), settings.transfer_hold_seconds)
+                    except TimeoutError:
+                        session.add_system("No answer to the exposure question: transferring to the ER vet")
+                        turn = await asyncio.to_thread(engine.complete_transfer, session, runner(session, store))
+                        await apply_turn(ws, session, turn)
+                        continue
+                else:
+                    raw = await ws.receive_text()
                 try:
                     msg = json.loads(raw)
                 except json.JSONDecodeError:

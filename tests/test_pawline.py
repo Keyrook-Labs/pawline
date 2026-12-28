@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -30,7 +31,7 @@ AUTH = "test_auth_token_0123456789abcdef"
 BISCUIT_KG = 18.0  # PIN 2409 record (39.7 lb)
 BISCUIT_PIN = "2409"
 STATED_22LB_KG = 9.98  # unverified caller: "my 22 lb golden retriever"
-MOCHI_KG = 4.31
+MOCHI_KG = 4.2  # PIN 6280 record (9.3 lb)
 
 
 class FakeClock:
@@ -113,7 +114,8 @@ DEMO_STEP_3 = demo_constant("DEMO_CUT_IN")
 
 def test_weight_conversions_match_demo_records():
     assert tx.lb_to_kg(22) == STATED_22LB_KG
-    assert tx.lb_to_kg(9.5) == MOCHI_KG
+    assert tx.lb_to_kg(9.5) == 4.31
+    assert tx.kg_to_lb(MOCHI_KG) == 9.3
     assert tx.kg_to_lb(9.98) == 22.0
     assert tx.kg_to_lb(BISCUIT_KG) == 39.7
 
@@ -224,8 +226,8 @@ def test_lilies_emergency_in_cats_but_mild_gi_in_dogs():
 
 
 def test_acetaminophen_cats_critical_from_10_mg_per_kg():
-    low = tx.assess("acetaminophen", "cat", MOCHI_KG, 30, "mg")
-    high = tx.assess("acetaminophen", "cat", MOCHI_KG, 0.25, "tablet")
+    low = tx.assess("acetaminophen", "cat", 4.31, 30, "mg")
+    high = tx.assess("acetaminophen", "cat", 4.31, 0.25, "tablet")
     assert low["doseMgKg"] == 7.0 and low["tier"] == "URGENT_ER"
     assert high["doseMgKg"] == 18.9 and high["tier"] == "CRITICAL_ER"
 
@@ -738,6 +740,9 @@ def test_live_spanish_switch_mid_call(client):
         assert all(f["lang"] == "es-US" for f in frames if f["type"] == "text")
         enter_pin(ws, "6280")
         ws.send_json({"type": "prompt", "voicePrompt": "Mochi mordió una hoja de lirio hace 10 minutos", "last": True})
+        first = text_of(collect(ws))
+        assert "emergencia roja, crítica" in first and "No le provoque el vómito" in first and "florero?" in first
+        ws.send_json({"type": "prompt", "voicePrompt": "No, solo la hoja", "last": True})
         frames = collect(ws, stop_on_end=True)
         assert "veterinario de urgencias" in text_of(frames)
         assert frames[-1]["type"] == "end"
@@ -919,3 +924,535 @@ def test_openai_engine_executes_tool_calls(tmp_path, clock):
     turn = eng.handle_prompt(s, "he ate 3 pieces of sugar free gum", r)
     assert "90.2" in turn.text and s.tools[0]["name"] == "calculate_toxin_risk"
     assert s.assessment["tier"] == "URGENT_ER"
+
+
+# =============================================================== v2.2 feline true lily (Mochi, ?demo=2)
+
+MOCHI_PIN = demo_constant("MOCHI_PIN")
+MOCHI_REPORT = demo_constant("MOCHI_REPORT")
+MOCHI_CUT_IN = demo_constant("MOCHI_CUT_IN")
+LILY_ROUTES = ["petal", "leaf", "flower", "pollen", "vase water"]
+
+
+def say(ws, text: str, stop_on_end: bool = False) -> list[dict]:
+    ws.send_json({"type": "prompt", "voicePrompt": text, "lang": "en-US", "last": True})
+    return collect(ws, stop_on_end=stop_on_end)
+
+
+def mochi_replay(client, path: str, sid: str) -> dict:
+    """The frames the `?demo=2` replay sends, with its strings read from web/src/lib/demo.ts."""
+    out: dict = {}
+    with client.websocket_connect(path) as ws:
+        ws.send_json(setup_frame(sid))
+        out["greeting"] = text_of(collect(ws))
+        ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": out["greeting"][:30].rsplit(" ", 1)[0],
+                      "durationUntilInterruptMs": 2000})
+        out["pin"] = text_of(enter_pin(ws, MOCHI_PIN))
+        frames = say(ws, MOCHI_REPORT)
+        out["rev1"], out["rev1_types"] = text_of(frames), [f["type"] for f in frames]
+        out["after_rev1"] = client.get(f"/api/sessions/{sid_of(path, sid)}").json()
+        heard = out["rev1"][: len(out["rev1"]) // 4].rsplit(" ", 1)[0]
+        ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": heard, "durationUntilInterruptMs": 4600})
+        frames = say(ws, MOCHI_CUT_IN, stop_on_end=True)
+        out["rev2"], out["end"] = text_of(frames), json.loads(frames[-1]["handoffData"])
+    out["snapshot"] = client.get(f"/api/sessions/{sid_of(path, sid)}").json()
+    return out
+
+
+def sid_of(path: str, sid: str) -> str:
+    return "SIM-DEMO-" + sid[4:] if "demo=" in path else sid
+
+
+def owner_facing_sentences(snapshot: dict) -> list[str]:
+    texts = [t["text"] for t in snapshot["transcript"] if t["role"] == "agent"]
+    texts += [m["body"] for m in snapshot["sms"]]
+    checklist = (snapshot["assessment"] or {}).get("checklist", {"do": [], "dont": []})
+    texts += checklist["do"] + checklist["dont"] + (snapshot["assessment"] or {}).get("doNot", [])
+    return [x for t in texts for x in re.split(r"(?<=[.!?])\s+|\n", t) if x]
+
+
+def assert_never_advises_home_emesis(snapshot: dict) -> None:
+    negation = re.compile(r"\b(do not|don't|never|no|not)\b", re.IGNORECASE)
+    for sentence in owner_facing_sentences(snapshot):
+        if re.search(r"induc|make .{0,20}vomit|vomit[ao]|vómito|peroxide", sentence, re.IGNORECASE):
+            assert negation.search(sentence) or re.search(r"\b(watch|signs?|changes?|si )\b", sentence, re.I), sentence
+        assert not re.search(r"^(induce|give .{0,30}peroxide|make (him|her|your (cat|dog)) vomit)", sentence, re.I), sentence
+
+
+@pytest.mark.parametrize("route", LILY_ROUTES)
+@pytest.mark.parametrize("weight", [None, 1.5, MOCHI_KG, 11.0])
+def test_any_true_lily_route_is_red_for_a_cat_at_any_weight(route, weight):
+    r = tx.assess("lilies", "cat", weight, None, parts=[route])
+    assert r["tier"] == "CRITICAL_ER" and r["band"] == "EMERGENCY · KIDNEY INJURY"
+    assert r["anyExposure"] is True and r["erRequired"] is True and r["needsDialysis"] is True
+    assert r["doseMgKg"] is None and r["totalMg"] is None and r["mgPerUnit"] is None  # no invented mg/kg
+    assert r["amountText"] == route and route in r["formula"]
+
+
+def test_lily_amounts_never_change_the_tier():
+    for amount, unit in [(0.1, "petal"), (1, "petal"), (20, "leaf"), (0, "leaf")]:
+        assert tx.assess("lilies", "cat", MOCHI_KG, amount, unit)["tier"] == "CRITICAL_ER"
+    assert tx.assess("lilies", "cat", MOCHI_KG, None)["amountText"] == "amount not reported"  # not "1 leaf"
+
+
+def test_feline_lily_protocol_and_sources_cite_merck_and_the_fda():
+    r = tx.assess("lilies", "cat", MOCHI_KG, 1, "petal", 30, parts=["petal", "vase water"])
+    plan = " ".join(r["erProtocol"])
+    assert "activated charcoal" in plan and "2–3× maintenance for 48–72 hours" in plan and "dialysis" in plan
+    assert "vet-induced emesis" in plan
+    merck, fda = r["sources"]
+    assert merck.startswith("Merck Veterinary Manual") and "pollen" not in merck  # Merck doesn't say that
+    assert fda.startswith("U.S. FDA") and "pollen" in fda and "vase water" in fda and "18-hour" in fda
+    assert r["amountText"] == "1 petal + vase water"
+
+
+def test_species_guard_the_nephrotoxin_rule_is_feline_only():
+    dog = tx.assess("lilies", "dog", STATED_22LB_KG, 3, "flower")
+    assert dog["tier"] == "SAFE_MONITOR" and dog["erProtocol"] == [] and dog["sources"] == []
+    assert dog["needsDialysis"] is False
+    with pytest.raises(ValueError):
+        tx.assess("lilies", "parrot", None, None)
+    # Weight is optional only where the dose doesn't matter.
+    with pytest.raises(ValueError):
+        tx.assess("dark_chocolate", "cat", None, 1)
+    for name in ["Easter lily", "tiger lily", "stargazer lilies", "daylily", "lirio", "azucena"]:
+        assert tx.resolve_toxin(name) == "lilies", name
+    for name in ["lily of the valley", "lily-of-the-valley", "gloriosa lily", "flame lily", "lirio de los valles"]:
+        assert tx.resolve_toxin(name) is None, name
+
+
+@pytest.mark.parametrize("species", ["dog", "cat"])
+def test_lily_of_the_valley_goes_to_a_vet_not_to_the_true_lily_rule(client, species):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame(f"SIM-valley-{species}"))
+        collect(ws)
+        frames = say(ws, f"My 30 pound {species} chewed our lily of the valley", stop_on_end=True)
+    reply = text_of(frames)
+    assert "isn't a true lily" in reply and "monitor" not in reply and frames[-1]["type"] == "end"
+    snap = client.get(f"/api/sessions/SIM-valley-{species}").json()
+    assert snap["assessment"] is None and snap["handoff"]["handoffData"]["reason"] == "er_vet_handoff"
+
+
+def test_denying_a_lookalike_keeps_the_true_lily_flow(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-not-valley"))
+        collect(ws)
+        reply = text_of(say(ws, "My cat chewed an Easter lily, not lily of the valley"))
+    assert "true lily" in reply and "emergency" in reply
+
+
+@pytest.mark.parametrize("path", ["/ws/relay?sim=1&demo=2", "/ws/relay?sim=1"])
+def test_mochi_replay_is_red_at_rev1_and_transfers_after_the_barge_in(client, path):
+    d = mochi_replay(client, path, "SIM-mochi-1")
+    assert "Carlos" in d["pin"] and "Mochi, your 9.3-pound domestic shorthair" in d["pin"]
+    # Rev 1: red immediately, told to leave, no home emesis, one exposure question, not yet transferred.
+    for phrase in ["any part of a true lily", "red, critical emergency", "Do not make her vomit at home",
+                   "Head to Metro Veterinary Specialists now", "drink from the vase?"]:
+        assert phrase in d["rev1"], phrase
+    assert "end" not in d["rev1_types"] and "milligram" not in d["rev1"]
+    first = d["after_rev1"]
+    assert first["case"]["tier"] == "CRITICAL_ER" and first["case"]["erBayCode"] == "MVS-R1"
+    assert first["case"]["amount"] == "1 petal" and first["transferPending"] is True and first["handoff"] is None
+    # Rev 2 after the bilingual barge-in: decontamination, IV diuresis, ER transfer.
+    for phrase in ["Vase water counts as a lily exposure too", "about 30 minutes ago", "decontamination at the ER now",
+                   "at least 48 hours of IV fluids", "Do not make her vomit at home", "revision 2",
+                   "connecting you to the on-call emergency vet"]:
+        assert phrase in d["rev2"], phrase
+    assert d["end"] == {**d["end"], "reason": "er_vet_handoff", "caseId": "PAW-4091", "revision": 2,
+                        "tier": "CRITICAL_ER", "doseMgKg": None}
+    snap = d["snapshot"]
+    assert snap["status"] == "handoff" and snap["transferPending"] is False
+    assert snap["case"]["amount"] == "1 petal + vase water" and snap["case"]["minutesSinceIngestion"] == 30
+    diff = {x["field"]: (x["before"], x["after"]) for x in snap["revisions"][1]["diff"]}
+    assert diff == {"amount": ("1 petal", "1 petal + vase water"), "minutesReported": (5, 30)}
+    assert "barge-in" in snap["revisions"][1]["reason"]
+    assert [t["name"] for t in snap["tools"]][-5:] == [
+        "calculate_toxin_risk", "find_nearest_er_clinics", "create_or_update_triage_case", "send_sms_care_card",
+        "escalate_er_vet_handoff",
+    ]
+    sms = snap["sms"][-1]["body"]
+    assert "1 petal + vase water" in sms and "48-72 h of IV fluids" in sms and "no safe dose" in sms
+    assert "Do NOT make your cat vomit at home" in sms and "mg/kg" not in sms and "None" not in sms
+    whisper = snap["handoff"]["whisper"]
+    assert "True lily (Lilium/Hemerocallis) exposure: 1 petal + vase water" in whisper
+    assert "48 to 72 hours" in whisper and "milligrams" not in whisper and "Mild asthma" in whisper
+    rev1 = next(t for t in snap["transcript"] if t["role"] == "agent" and "red, critical" in t["text"])
+    assert rev1["rolledBack"] and rev1["interruptedAtMs"] == 4600
+    assert [f["data"]["type"] for f in snap["frames"] if f["dir"] == "in"] == REPLAY_FRAMES
+    assert_never_advises_home_emesis(snap)
+
+
+def test_demo_2_is_a_replay_with_its_own_throwaway_store(tmp_path, clock):
+    app = create_app(make_settings(tmp_path), clock=clock)
+    db, reg = app.state.db, app.state.registry
+    with TestClient(app) as c:
+        d = mochi_replay(c, "/ws/relay?sim=1&demo=2", "SIM-iso-2")
+        assert d["snapshot"]["demo"] is True and reg.latest_id is None
+        assert db.tool_calls("SIM-DEMO-iso-2") == [] and db.next_case_id() == "PAW-4091"
+        with c.websocket_connect("/ws/relay?sim=1&demo=3") as ws:  # unknown flags are ordinary calls
+            ws.send_json(setup_frame("SIM-flag-3"))
+            collect(ws)
+        assert reg.get("SIM-flag-3").demo is False
+        with c.websocket_connect("/ws/relay?demo=2") as ws:  # real-call path ignores it
+            ws.send_json(setup_frame("CA-real"))
+            collect(ws)
+        assert reg.get("CA-real").demo is False
+
+
+@pytest.mark.parametrize(
+    "answer,revision",
+    [("No", 1), ("Okay, we're leaving now, thanks", 1), ("No, she didn't drink any water", 1),
+     ("No, she only drank from her water bowl", 1), ("Yes", 2), ("Yes, she drank the water", 2),
+     ("I'm not sure if she drank from the vase", 2), ("There's pollen on her nose too", 2)],
+)
+def test_any_answer_to_the_exposure_question_transfers(client, answer, revision):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-answer"))
+        collect(ws)
+        enter_pin(ws, MOCHI_PIN)
+        say(ws, MOCHI_REPORT)
+        frames = say(ws, answer, stop_on_end=True)
+    assert frames[-1]["type"] == "end" and "connecting you to the on-call emergency vet" in text_of(frames)
+    snap = client.get("/api/sessions/SIM-answer").json()
+    assert snap["case"]["revision"] == revision and snap["handoff"]["revision"] == revision
+    assert_never_advises_home_emesis(snap)
+
+
+def test_switching_language_during_the_hold_still_transfers_in_spanish(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-hold-es"))
+        collect(ws)
+        enter_pin(ws, MOCHI_PIN)
+        say(ws, MOCHI_REPORT)
+        frames = say(ws, "Español, por favor", stop_on_end=True)
+    assert frames[0]["type"] == "language" and frames[-1]["type"] == "end"
+    assert "veterinario de urgencias" in text_of(frames)
+
+
+def test_silence_after_the_exposure_question_still_transfers(tmp_path, clock):
+    with TestClient(create_app(make_settings(tmp_path, transfer_hold_seconds=0.2), clock=clock)) as c:
+        with c.websocket_connect("/ws/relay?sim=1") as ws:
+            ws.send_json(setup_frame("SIM-silent"))
+            collect(ws)
+            enter_pin(ws, MOCHI_PIN)
+            say(ws, MOCHI_REPORT)
+            frames = collect(ws, stop_on_end=True)  # the caller says nothing
+        snap = c.get("/api/sessions/SIM-silent").json()
+    assert frames[-1]["type"] == "end" and "Head to Metro Veterinary Specialists now" in text_of(frames)
+    assert snap["handoff"]["handoffData"]["caseId"] == "PAW-4091" and snap["transferPending"] is False
+    assert any("No answer to the exposure question" in t["text"] for t in snap["transcript"] if t["role"] == "system")
+
+
+@pytest.mark.parametrize(
+    "report",
+    ["My cat licked the water from the lily vase", "My cat chewed a lily and she's vomiting",
+     "Mi gato bebió agua del florero con lirios"],
+)
+def test_vase_water_or_signs_in_the_first_report_transfer_at_once(client, report):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-now"))
+        collect(ws)
+        frames = say(ws, report, stop_on_end=True)
+    assert frames[-1]["type"] == "end"
+    snap = client.get("/api/sessions/SIM-now").json()
+    assert snap["case"]["tier"] == "CRITICAL_ER" and snap["case"]["revision"] == 1
+
+
+def test_unverified_cat_owner_is_never_asked_for_a_weight(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-noweight"))
+        collect(ws)
+        reply = text_of(say(ws, "My cat ate a lily"))
+    assert "red, critical" in reply and "weigh" not in reply and "None" not in reply
+    snap = client.get("/api/sessions/SIM-noweight").json()
+    assert snap["case"]["weightKg"] is None and snap["case"]["amount"] == "amount not reported"
+    assert "kg" not in snap["sms"][-1]["body"]
+    assert "None" not in snap["sms"][-1]["body"]
+
+
+def test_a_lily_with_no_species_asks_cat_or_dog_first(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-nospecies"))
+        collect(ws)
+        assert "deadly to cats" in text_of(say(ws, "Help, the lilies got chewed"))
+        assert "red, critical" in text_of(say(ws, "It's a cat"))
+
+
+def test_a_second_lily_contact_keeps_the_earliest_clock(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-clock"))
+        collect(ws)
+        say(ws, "My cat chewed a lily petal an hour ago")
+        say(ws, "Wait, she just licked the vase water too", stop_on_end=True)
+    case = client.get("/api/sessions/SIM-clock").json()["case"]
+    assert case["minutesSinceIngestion"] == 60 and case["amount"] == "1 petal + vase water"
+
+
+def test_model_engine_cannot_drop_an_owed_transfer(tmp_path, clock):
+    """An LLM that opens the lily case but forgets to escalate gets overruled on the next turn."""
+    steps = iter([
+        [("calculate_toxin_risk", {"toxin": "lilies", "amount": 0, "exposure_parts": ["petal"]}),
+         ("find_nearest_er_clinics", {}), ("create_or_update_triage_case", {})],
+        "Leave for the ER now.",
+        "Okay.",
+    ])
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        step = next(steps)
+        if isinstance(step, str):
+            msg = {"role": "assistant", "content": step}
+        else:
+            msg = {"role": "assistant", "content": None, "tool_calls": [
+                {"id": f"c{i}", "type": "function", "function": {"name": n, "arguments": json.dumps(a)}}
+                for i, (n, a) in enumerate(step)]}
+        return httpx.Response(200, json={"choices": [{"message": msg}]})
+
+    eng = OpenAIEngine(make_settings(tmp_path, openai_api_key="k"), clock,
+                       httpx.Client(transport=httpx.MockTransport(handler)))
+    r, s = runner_for(tmp_path, clock)
+    r.call("lookup_pet_record", {"pin": MOCHI_PIN})
+    first = eng.handle_prompt(s, "she chewed a lily petal", r)
+    assert not first.ends and s.transfer_pending is True
+    second = eng.handle_prompt(s, "ok", r)
+    assert second.ends and s.transfer_pending is False and s.handoff["caseId"] == "PAW-4091"
+
+
+@pytest.mark.parametrize("species", ["dog", "cat"])
+@pytest.mark.parametrize("toxin", ["lilies", "grapes_raisins"])
+def test_dose_independent_exposures_never_report_a_dose(toxin, species):
+    r = tx.assess(toxin, species, 10, 2)
+    assert r["anyExposure"] and r["doseMgKg"] is None and r["totalMg"] is None
+    assert r["emesis"]["homeInduction"] is False
+
+
+@pytest.mark.parametrize("language", ["en", "es"])
+def test_grapes_with_new_signs_escalate_without_inventing_milligrams(client, language):
+    first, then = {
+        "en": ("My 40 pound dog ate some grapes", "Wait, now he's shaking"),
+        "es": ("Mi perro de 20 kilos comió uvas", "Espera, ahora está temblando"),
+    }[language]
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-grapes-signs"))
+        collect(ws)
+        ws.send_json({"type": "prompt", "voicePrompt": first, "last": True})
+        collect(ws)
+        ws.send_json({"type": "prompt", "voicePrompt": then, "last": True})
+        frames = collect(ws, stop_on_end=True)
+        reply = text_of(frames)
+    snap = client.get("/api/sessions/SIM-grapes-signs").json()
+    assert snap["case"]["tier"] == "CRITICAL_ER" and frames[-1]["type"] == "end"
+    spoken = [reply, snap["sms"][-1]["body"], snap["handoff"]["whisper"]]
+    assert not any(re.search(r"mg/kg|milligrams|miligramos|None", x) for x in spoken), spoken
+
+
+def test_no_toxin_species_or_route_ever_gets_home_emesis_advice():
+    for key in tx.TOXINS:
+        for species in ("dog", "cat"):
+            r = tx.assess(key, species, 8, 1, minutes_since=10)
+            assert r["emesis"]["homeInduction"] is False
+            assert not any(re.search(r"induce|make .* vomit|peroxide", x, re.I) for x in r["checklist"]["do"])
+            assert any(re.search(r"(do not|don't).*vomit", x, re.I) for x in r["checklist"]["dont"])
+            if species == "cat":
+                assert "cat" in r["emesis"]["instruction"] and "vomit" in r["doNot"][0]
+
+
+def test_existing_database_reweighs_mochi(tmp_path):
+    path = str(tmp_path / "v21.db")
+    old = Database(path)
+    old.conn.execute("UPDATE pets SET weight_kg = 4.31, weight_lb = 9.5 WHERE pin = '6280'")
+    old.close()
+    assert Database(path).pet_by_pin("6280")["weight_kg"] == MOCHI_KG
+
+
+def test_a_bare_yes_is_recorded_only_if_the_caller_heard_the_question(client):
+    def run(sid: str, interrupted: bool) -> dict:
+        with client.websocket_connect("/ws/relay?sim=1") as ws:
+            ws.send_json(setup_frame(sid))
+            collect(ws)
+            enter_pin(ws, MOCHI_PIN)
+            reply = text_of(say(ws, MOCHI_REPORT))
+            if interrupted:  # cut off long before the question: "yes" can't be answering it
+                ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": reply[:40], "durationUntilInterruptMs": 3000})
+            say(ws, "Yes okay, we're going", stop_on_end=True)
+        return client.get(f"/api/sessions/{sid}").json()
+
+    assert run("SIM-yes-heard", False)["case"]["amount"] == "1 petal + pollen or vase water"
+    assert run("SIM-yes-cut", True)["case"]["amount"] == "1 petal"
+
+
+def test_spanish_barge_in_runs_the_whole_mochi_flow(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-mochi-es"))
+        collect(ws)
+        say(ws, "Español, por favor")
+        enter_pin(ws, MOCHI_PIN)
+        first = text_of(say(ws, "Mochi acaba de morder un pétalo del lirio de Pascua"))
+        ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": first[:50], "durationUntilInterruptMs": 4000})
+        frames = say(ws, "¡Espera! También lamió el agua del florero hace treinta minutos", stop_on_end=True)
+    reply = text_of(frames)
+    assert "El agua del florero también es exposición al lirio" in reply and "unos 30 minutos" in reply
+    assert "al menos 48 horas de suero intravenoso" in reply and frames[-1]["type"] == "end"
+    snap = client.get("/api/sessions/SIM-mochi-es").json()
+    assert snap["case"]["amount"] == "1 petal + vase water" and snap["case"]["minutesSinceIngestion"] == 30
+    assert "Contacto hace ~30 min" in snap["sms"][-1]["body"]
+    assert_never_advises_home_emesis(snap)
+
+
+def test_a_dog_with_a_lily_keeps_the_plant_not_a_wrapper(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-dog-lily"))
+        collect(ws)
+        reply = text_of(say(ws, "My dog chewed a lily leaf"))
+    assert "mild stomach upset" in reply
+    snap = client.get("/api/sessions/SIM-dog-lily").json()
+    assert snap["case"]["tier"] == "SAFE_MONITOR" and snap["handoff"] is None and snap["transferPending"] is False
+    assert "Keep the plant or a photo of it." in snap["assessment"]["checklist"]["do"]
+    assert "Bring the plant or a photo." in snap["sms"][-1]["body"]
+
+
+def test_the_question_skips_pollen_when_pollen_was_already_reported(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-pollen"))
+        collect(ws)
+        reply = text_of(say(ws, "My cat has lily pollen all over her nose"))
+    assert "drink from the vase?" in reply and "get pollen" not in reply
+
+
+def test_keying_the_pin_during_the_hold_loads_the_record_and_transfers(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-pin-later"))
+        collect(ws)
+        say(ws, "My cat ate a lily")
+        for digit in MOCHI_PIN:
+            ws.send_json({"type": "dtmf", "digit": digit})
+        frames = collect(ws, stop_on_end=True)
+    snap = client.get("/api/sessions/SIM-pin-later").json()
+    assert frames[-1]["type"] == "end" and snap["case"]["petName"] == "Mochi" and snap["case"]["revision"] == 2
+    assert snap["handoff"]["revision"] == 2 and snap["transferPending"] is False
+
+
+# =============================================================== web fixture parity
+
+# web/src/lib/*.test.ts format SBAR, sheet and journey from this file, so it must be what the engine says today.
+# Regenerate after an intentional change: UPDATE_FIXTURES=1 pytest -k web_fixture
+WEB_FIXTURE = DEMO_TS.parent / "replay.fixture.json"
+FIXTURE_KEYS = ("pet", "slots", "assessment", "case", "revisions", "recommendedClinic", "handoff", "transferPending")
+
+
+def replay_states(tmp_path: Path, flag: str, pin: str, report: str, cut_in: str) -> dict:
+    """Snapshots after Rev 1 and after the barge-in of one guided replay, on a frozen clock."""
+    states: dict = {}
+    sid = f"SIM-DEMO-fixture{flag}"
+
+    def snap(c) -> dict:
+        full = c.get(f"/api/sessions/{sid}").json()
+        return {k: full[k] for k in FIXTURE_KEYS}
+
+    with TestClient(create_app(make_settings(tmp_path), clock=FakeClock())) as c:
+        with c.websocket_connect(f"/ws/relay?sim=1&demo={flag}") as ws:
+            ws.send_json(setup_frame(sid))
+            collect(ws)
+            enter_pin(ws, pin)
+            reply = text_of(say(ws, report))
+            states["rev1"] = snap(c)
+            ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": reply[:60], "durationUntilInterruptMs": 4600})
+            say(ws, cut_in, stop_on_end=True)
+            states["rev2"] = snap(c)
+    return states
+
+
+def test_web_fixture_matches_the_engine(tmp_path):
+    built = {
+        "biscuit": replay_states(tmp_path, "1", DEMO_PIN, DEMO_STEP_2, DEMO_STEP_3),
+        "mochi": replay_states(tmp_path, "2", MOCHI_PIN, MOCHI_REPORT, MOCHI_CUT_IN),
+    }
+    if os.environ.get("UPDATE_FIXTURES"):
+        WEB_FIXTURE.write_text(json.dumps(built, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert json.loads(WEB_FIXTURE.read_text(encoding="utf-8")) == built
+
+
+# ---------------------------------------------------------------- species guard: which animal is it?
+
+def talk(client, sid: str, *turns: str, pin: str | None = None) -> tuple[str, dict]:
+    """Say each line in turn (stopping if the call ends); return the last reply and the session."""
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame(sid))
+        collect(ws)
+        if pin:
+            enter_pin(ws, pin)
+        reply = ""
+        for line in turns:
+            frames = say(ws, line)
+            reply = text_of(frames)
+    return reply, client.get(f"/api/sessions/{sid}").json()
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["My cat just chewed our Easter lily", "Mi gata mordió un lirio", "My dog ate a lily, and so did my cat",
+     "Our siamese chewed the lily"],
+)
+def test_a_cat_and_a_lily_on_a_dogs_record_is_never_monitor_at_home(client, line):
+    reply, snap = talk(client, "SIM-guard", line, pin=BISCUIT_PIN)
+    assert snap["case"]["species"] == "cat" and snap["case"]["tier"] == "CRITICAL_ER"
+    assert snap["case"]["petName"] is None and snap["case"]["weightKg"] is None and snap["pet"] is None
+    assert "monitor" not in reply and "Biscuit" not in reply and snap["transferPending"] is True
+    assert any("Different animal" in t["text"] for t in snap["transcript"] if t["role"] == "system")
+
+
+def test_the_cat_that_chewed_it_too_takes_over_the_case_and_is_transferred(client):
+    reply, snap = talk(client, "SIM-too", "Biscuit chewed a lily leaf", "Wait, my cat chewed it too!", pin=BISCUIT_PIN)
+    assert snap["revisions"][0]["data"]["species"] == "dog" and snap["case"]["species"] == "cat"
+    assert snap["case"]["tier"] == "CRITICAL_ER" and snap["case"]["amount"] == "amount not reported"  # not Biscuit's leaf
+    assert snap["handoff"] is not None and "connecting you" in reply
+
+
+def test_a_dog_mention_never_downgrades_a_cats_lily(client):
+    reply, snap = talk(client, "SIM-keep-cat", "My cat ate a lily", "My dog was near it as well")
+    assert snap["case"]["species"] == "cat" and snap["case"]["tier"] == "CRITICAL_ER" and snap["handoff"] is not None
+    _, mochi = talk(client, "SIM-keep-mochi", "Our dog knocked over the lilies and she licked the pollen", pin=MOCHI_PIN)
+    assert mochi["case"]["petName"] == "Mochi" and mochi["case"]["tier"] == "CRITICAL_ER"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["He ate three bars of dark chocolate next to the cat food", "Biscuit ate three bars of chocolate the cat knocked over",
+     "My dog ate three bars of chocolate off my cat's bed", "He ate three bars of dark chocolate, we don't have a cat"],
+)
+def test_passing_cat_mentions_keep_the_dogs_record(client, line):
+    _, snap = talk(client, "SIM-passing", line, pin=BISCUIT_PIN)
+    assert snap["case"]["petName"] == "Biscuit" and snap["case"]["doseMgKg"] == 57.0
+
+
+@pytest.mark.parametrize("line", ["She got into the dog's chocolate, three bars", "She ate the dog's ibuprofen, one tablet"])
+def test_the_other_pets_belongings_do_not_change_species(client, line):
+    _, snap = talk(client, "SIM-belongs", line, pin=MOCHI_PIN)
+    assert snap["case"]["petName"] == "Mochi" and snap["case"]["species"] == "cat"
+
+
+def test_my_cats_eaten_it_is_the_cat_not_a_possession(client):
+    _, snap = talk(client, "SIM-contraction", "My cat's eaten a lily", pin=BISCUIT_PIN)
+    assert snap["case"]["species"] == "cat" and snap["case"]["tier"] == "CRITICAL_ER"
+
+
+def test_another_species_gets_its_own_weight_not_the_records(client):
+    reply, snap = talk(client, "SIM-tylenol", "My cat ate a Tylenol", pin=BISCUIT_PIN)
+    assert "weigh" in reply and snap["case"] is None and snap["pet"] is None
+    _, snap = talk(client, "SIM-tylenol-2", "My cat ate a Tylenol", "9 pounds", pin=BISCUIT_PIN)
+    assert snap["case"]["species"] == "cat" and snap["case"]["tier"] == "CRITICAL_ER" and snap["case"]["weightLb"] == 9.0
+    _, dog = talk(client, "SIM-dog-on-mochi", "My dog ate a bar of milk chocolate", pin=MOCHI_PIN)
+    assert dog["pet"] is None and dog["slots"]["species"] == "dog" and dog["slots"]["weightKg"] is None
+
+
+def test_a_dogs_pin_cannot_rewrite_an_open_cat_lily_case(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-wrongpin"))
+        collect(ws)
+        say(ws, "My cat ate a lily")
+        for digit in BISCUIT_PIN:
+            ws.send_json({"type": "dtmf", "digit": digit})
+        frames = collect(ws, stop_on_end=True)
+    snap = client.get("/api/sessions/SIM-wrongpin").json()
+    assert "leaving that record aside" in text_of(frames) and frames[-1]["type"] == "end"
+    assert snap["case"]["species"] == "cat" and snap["case"]["tier"] == "CRITICAL_ER" and snap["pet"] is None
+    assert snap["pin"]["failures"] == 0

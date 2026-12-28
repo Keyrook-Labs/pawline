@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuditLog } from "./components/AuditLog";
 import { CaseCard, LatestExchange } from "./components/CaseCard";
+import { CaseSwitcher } from "./components/CaseSwitcher";
 import { ClinicalHero } from "./components/ClinicalHero";
 import { ErBayMap } from "./components/ErBayMap";
 import { Inspector } from "./components/Inspector";
+import { SheetPreview } from "./components/IntakeSheet";
+import { JourneyBar } from "./components/JourneyBar";
 import { PatientCard } from "./components/PatientCard";
 import { PrintSheet } from "./components/SbarCard";
 import { SmsHandoff } from "./components/SmsHandoff";
 import { Transcript } from "./components/Transcript";
 import { CheckIcon, VoiceLine, type LineState } from "./components/VoiceLine";
-import { CUES, DEMO_CUT_IN, DEMO_PIN, DEMO_REPORT, demoSessionId, isDemoRequested, runDemoReplay, sleep, type DemoDriver } from "./lib/demo";
+import { SCENARIOS, demoScenario, demoSessionId, runDemoReplay, sleep, type DemoDriver, type DemoFlag, type ScenarioId } from "./lib/demo";
 import { Foley, armOnGesture } from "./lib/foley";
 import { randomSessionId, wsBase } from "./lib/format";
+import { journeySteps } from "./lib/journey";
 import { buildSbar } from "./lib/sbar";
 import { SimRelay, interruptIfSpeaking, openConsoleFeed } from "./lib/relay";
 import { DEFAULT_OS_VOICE_MUTED, SimSpeaker } from "./lib/speech";
@@ -60,6 +64,9 @@ export default function App() {
   const [cueStep, setCueStep] = useState(0);
   const [tab, setTab] = useState<TabId>(initialTab);
   const [demoOn, setDemoOn] = useState(false);
+  const [scenarioId, setScenarioId] = useState<ScenarioId>(() => demoScenario(window.location.search) ?? "biscuit");
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const scenario = SCENARIOS[scenarioId];
   const [tonesMuted, setTonesMuted] = useState(() => localStorage.getItem("pawline.tones") === "off");
 
   const speaker = useRef(new SimSpeaker({ muted: DEFAULT_OS_VOICE_MUTED }));
@@ -143,7 +150,7 @@ export default function App() {
     [consoleKey],
   );
 
-  const answer = useCallback(async (demo = false): Promise<boolean> => {
+  const answer = useCallback(async (demo: DemoFlag | false = false): Promise<boolean> => {
     teardown();
     setSnap(null);
     setCueStep(0);
@@ -247,18 +254,18 @@ export default function App() {
     async (step: number) => {
       setCueStep((s) => Math.max(s, step));
       if (step === 1) {
-        for (const d of DEMO_PIN) {
+        for (const d of scenario.pin) {
           pressKey(d);
           await sleep(220);
         }
       } else if (step === 2) {
-        sendCaller(DEMO_REPORT);
+        sendCaller(scenario.report);
       } else {
         cutInSent.current = true;
-        sendCaller(DEMO_CUT_IN);
+        sendCaller(scenario.cutIn);
       }
     },
-    [pressKey, sendCaller],
+    [pressKey, scenario, sendCaller],
   );
 
   /** The caller text box lives on the transcript tab: switch there, then focus it. */
@@ -323,13 +330,15 @@ export default function App() {
   };
 
   /** Guided replay: a fresh SIM-DEMO session driven through the live /ws/relay protocol. */
-  const startDemo = useCallback(() => {
+  const startDemo = useCallback((id: ScenarioId) => {
     stopDemo();
+    const picked = SCENARIOS[id];
     const ac = new AbortController();
     demoAbort.current = ac;
     setDemoOn(true);
+    setSheetOpen(false);
     const driver: DemoDriver = {
-      answer: () => answer(true),
+      answer: () => answer(picked.flag),
       key: (d) => pressKey(d),
       say: (text) => sendCaller(text),
       bargeIn: (text) => {
@@ -343,33 +352,48 @@ export default function App() {
       revision: () => snapRef.current?.case?.revision ?? 0,
       sleep,
     };
-    void runDemoReplay(driver, ac.signal).then((result) => {
+    void runDemoReplay(driver, ac.signal, undefined, picked).then((result) => {
       if (demoAbort.current !== ac) return;
       demoAbort.current = null; // finished: the demo session stays on screen until toggled off
       if (result === "failed") setNotice("The demo replay could not finish. Is the Pawline server running?");
     });
   }, [answer, pressKey, sendCaller, stopDemo]);
 
-  const toggleDemo = useCallback(() => {
-    if (!demoOn) {
-      startDemo();
-      return;
-    }
+  /** Stop everything and return the console to its idle state. */
+  const clearConsole = useCallback(() => {
     stopDemo();
     teardown();
     setMicActive(false);
     setSnap(null);
     setCueStep(0);
     setNotice(null);
+    setSheetOpen(false);
     setTab("care");
     setStartedAt(null);
     setLine("idle");
-  }, [demoOn, setLine, startDemo, stopDemo, teardown]);
+  }, [setLine, stopDemo, teardown]);
 
-  // ?demo=1 starts the guided replay on load (judging and screenshots). Audio stays off until a gesture.
+  const toggleDemo = useCallback(() => {
+    if (demoOn) clearConsole();
+    else startDemo(scenarioId);
+  }, [clearConsole, demoOn, scenarioId, startDemo]);
+
+  /** Switching cases replays the other one if a replay is on screen; otherwise it just resets to idle. */
+  const switchCase = useCallback(
+    (id: ScenarioId) => {
+      if (id === scenarioId) return;
+      setScenarioId(id);
+      if (demoOn) startDemo(id);
+      else clearConsole();
+    },
+    [clearConsole, demoOn, scenarioId, startDemo],
+  );
+
+  // ?demo=1 / ?demo=2 start a guided replay on load (judging and screenshots). Audio stays off until a gesture.
   useEffect(() => {
-    if (!isDemoRequested(window.location.search)) return;
-    const id = window.setTimeout(startDemo, 400);
+    const requested = demoScenario(window.location.search);
+    if (!requested) return;
+    const id = window.setTimeout(() => startDemo(requested), 400);
     return () => {
       window.clearTimeout(id);
       stopDemo();
@@ -383,6 +407,12 @@ export default function App() {
     foley.current.setMuted(next);
     localStorage.setItem("pawline.tones", next ? "off" : "on");
   };
+
+  // If the case disappears (new call on the operator feed), don't let the sheet pop back up for the next one.
+  const hasCase = !!snap?.case;
+  useEffect(() => {
+    if (!hasCase) setSheetOpen(false);
+  }, [hasCase]);
 
   const progress = speaker.current.progress();
   const elapsed = startedAt ? ((endedAt ?? Date.now()) - startedAt) / 1000 : 0;
@@ -406,6 +436,18 @@ export default function App() {
     handoff: snap?.handoff ?? null,
   });
 
+  const openSheet = sbar ? () => setSheetOpen(true) : undefined;
+  const steps = journeySteps({
+    pet: snap?.pet ?? null,
+    slots: snap?.slots,
+    assessment: snap?.assessment ?? null,
+    caseData: c,
+    handoff: snap?.handoff ?? null,
+    transferPending: snap?.transferPending,
+  });
+  // A demo session stays on screen after its replay ends; only a real visitor call locks the switcher.
+  const visitorOnLine = (live || line === "connecting") && !demoOn && !snap?.demo;
+
   const tabBadge = (id: TabId): string | null => {
     if (id === "audit") return String(tools.length);
     return null;
@@ -414,7 +456,7 @@ export default function App() {
 
   return (
     <>
-    <div className="app">
+    <div className="app" inert={sheetOpen && !!sbar}>
       <aside className="rail" aria-label="Caller line">
         <header className="brand">
           <span className="emblem" aria-hidden>
@@ -462,7 +504,7 @@ export default function App() {
         <nav className="cues" aria-label="Demo walkthrough">
           <span className="cues-title">Demo walkthrough</span>
           <ol>
-            {CUES.map((cue) => (
+            {scenario.cues.map((cue) => (
               <li key={cue.step}>
                 <button className={`cue${cueStep >= cue.step ? " cue-done" : ""}`} disabled={!live} onClick={() => runCue(cue.step)} title={cue.detail}>
                   <span className="cue-n">{cueStep >= cue.step ? <CheckIcon /> : cue.step}</span>
@@ -477,11 +519,8 @@ export default function App() {
       <main className="main">
         <header className="topnav">
           <div className="crumbs">
-            <span className="crumb-root">Triage console</span>
-            <span className="crumb-sep" aria-hidden>
-              /
-            </span>
-            <span className="crumb-now">{c ? `Case ${c.caseId}` : "Waiting for a call"}</span>
+            <CaseSwitcher value={scenarioId} onChange={switchCase} disabled={visitorOnLine} />
+            {c && <span className="crumb-now">{c.caseId}</span>}
             <span className="meta-pill">LLM {String(health?.llm ?? snap?.llm ?? "mock")}</span>
           </div>
           <span className="disclaimer">Triage aid only. A licensed vet makes the clinical call.</span>
@@ -490,15 +529,21 @@ export default function App() {
               className={`btn btn-soft btn-demo${demoOn ? " btn-demo-on" : ""}`}
               onClick={toggleDemo}
               aria-pressed={demoOn}
-              title="Guided 25-second triage replay on a fresh, unsaved demo session"
+              title={`Guided ${scenario.pet} triage replay (about 25 seconds) on a fresh, unsaved demo session`}
             >
               {demoOn ? "Stop Demo" : "Demo Call"}
               <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden className="demo-glyph">
                 {demoOn ? <rect x="2" y="2" width="8" height="8" rx="1.6" fill="currentColor" /> : <path d="M3 1.8v8.4c0 .5.5.8.9.5l6.4-4.2c.4-.3.4-.8 0-1L3.9 1.3c-.4-.3-.9 0-.9.5Z" fill="currentColor" />}
               </svg>
             </button>
-            <button className="btn btn-soft" onClick={() => setDrawer((d) => !d)} aria-expanded={drawer}>
-              Protocol Inspector
+            <button
+              className="btn btn-soft"
+              onClick={() => setDrawer((d) => !d)}
+              aria-expanded={drawer}
+              aria-label="Protocol Inspector"
+              title="Protocol Inspector"
+            >
+              Inspector
             </button>
             <button className="btn btn-soft" onClick={reset} disabled={!snap}>
               Reset
@@ -507,6 +552,7 @@ export default function App() {
         </header>
 
         <div className="workspace">
+          <JourneyBar steps={steps} onOpenSheet={openSheet} />
           <ClinicalHero
             assessment={snap?.assessment ?? null}
             caseData={c}
@@ -554,7 +600,9 @@ export default function App() {
                 inputRef={inputRef}
               />
             )}
-            {tab === "handoff" && <SmsHandoff sms={snap?.sms ?? []} handoff={snap?.handoff ?? null} sbar={sbar} onPrint={() => window.print()} />}
+            {tab === "handoff" && (
+              <SmsHandoff sms={snap?.sms ?? []} handoff={snap?.handoff ?? null} sbar={sbar} onPrint={() => window.print()} onOpenSheet={openSheet} />
+            )}
             {tab === "audit" && <AuditLog tools={tools} />}
           </div>
         </div>
@@ -576,6 +624,7 @@ export default function App() {
         onToggleTones={toggleTones}
       />
     </div>
+    {sheetOpen && sbar && <SheetPreview brief={sbar} onClose={() => setSheetOpen(false)} onPrint={() => window.print()} />}
     <PrintSheet brief={sbar} />
     </>
   );

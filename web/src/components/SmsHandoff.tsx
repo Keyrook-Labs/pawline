@@ -7,6 +7,7 @@ interface Props {
   handoff: Handoff | null;
   sbar?: SbarBrief | null;
   onPrint?: () => void;
+  onOpenSheet?: () => void;
   copy?: (text: string) => Promise<boolean>;
 }
 
@@ -22,7 +23,7 @@ export function smsStatusText(card: SmsCard): string {
   return "Preview · Twilio SMS not configured";
 }
 
-export function SmsHandoff({ sms, handoff, sbar = null, onPrint = () => window.print(), copy }: Props) {
+export function SmsHandoff({ sms, handoff, sbar = null, onPrint = () => window.print(), onOpenSheet, copy }: Props) {
   const card = sms.at(-1) ?? null;
   return (
     <div className="handoff-grid">
@@ -74,7 +75,7 @@ export function SmsHandoff({ sms, handoff, sbar = null, onPrint = () => window.p
         </div>
         <div className="whisper-body">
           {sbar ? (
-            <SbarSheet brief={sbar} />
+            <SbarSheet brief={sbar} onOpen={onOpenSheet} />
           ) : (
             <p className="empty sbar-empty">Once the dose is calculated, the SBAR brief for the ER vet appears here: weight, mg/kg with its threshold source, Rev 1 → Rev 2 changes, safety flags and the clinic ETA.</p>
           )}

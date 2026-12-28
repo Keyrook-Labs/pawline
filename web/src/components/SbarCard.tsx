@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { TIER_TONE } from "../lib/meter";
 import { formatSbarText, type SbarBrief } from "../lib/sbar";
+import { IntakeSheet } from "./IntakeSheet";
 import { CheckIcon } from "./VoiceLine";
 
 export const COPY_CONFIRM_MS = 1500;
@@ -70,12 +71,17 @@ export function SbarActions({ brief, onPrint, copy = copyText }: ActionProps) {
   );
 }
 
-export function SbarSheet({ brief }: { brief: SbarBrief }) {
+export function SbarSheet({ brief, onOpen }: { brief: SbarBrief; onOpen?: () => void }) {
   return (
     <article className="sbar" aria-label="SBAR brief for the ER veterinarian">
       <p className="sbar-case">
         <span className={`sbar-dot tone-${TIER_TONE[brief.tier]}`} aria-hidden />
         {brief.caseLine}
+        {onOpen && (
+          <button type="button" className="link-btn sbar-open" onClick={onOpen}>
+            Open 1-page ER sheet →
+          </button>
+        )}
       </p>
       {/* Contraindications and allergies first: the card scrolls, and these must never start below the fold. */}
       <ul className="sbar-flags" aria-label="Safety flags">
@@ -107,45 +113,12 @@ export function SbarSheet({ brief }: { brief: SbarBrief }) {
   );
 }
 
-/** Print-only clinical sheet. Rendered outside `.app`; `@media print` hides the console and shows this. */
+/** Print-only copy of the intake sheet. Rendered outside `.app`; `@media print` hides the console and shows this. */
 export function PrintSheet({ brief, printedAt }: { brief: SbarBrief | null; printedAt?: Date }) {
   if (!brief) return null;
-  const when = (printedAt ?? new Date()).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
   return (
-    <article className="print-sheet">
-      <header className="ps-head">
-        <p className="ps-brand">Pawline · 24/7 pet poison line</p>
-        <h1>Vet ER handoff (SBAR)</h1>
-        <p className="ps-case">{brief.caseLine}</p>
-      </header>
-      <section className="ps-section ps-flags">
-        <h2>Safety flags</h2>
-        <ul>
-          {brief.flags.map((f) => (
-            <li key={f}>{f}</li>
-          ))}
-        </ul>
-      </section>
-      {brief.sections.map((s) => (
-        <section className="ps-section" key={s.key}>
-          <h2>
-            <span className="ps-key">{s.key}</span> {s.label}
-          </h2>
-          <ul>
-            {s.lines.map((l) => (
-              <li key={l}>{l}</li>
-            ))}
-            {s.notes?.map((n) => (
-              <li key={n} className="ps-note">
-                {n}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-      <footer className="ps-foot">
-        {brief.footer} Printed {when}.
-      </footer>
-    </article>
+    <div className="print-sheet">
+      <IntakeSheet brief={brief} preparedAt={printedAt} stamp="Printed" />
+    </div>
   );
 }

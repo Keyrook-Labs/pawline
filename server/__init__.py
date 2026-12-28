@@ -1,3 +1,3 @@
 """Pawline: after-hours pet poison triage voice agent on Twilio ConversationRelay."""
 
-__version__ = "1.0.0"
+__version__ = "2.2.0"

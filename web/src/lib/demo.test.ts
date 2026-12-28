@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  CUES, DEMO_CUT_IN, DEMO_PIN, DEMO_REPORT, DEMO_TIMING, demoSessionId, isDemoRequested, isDemoSession, relayPath, runDemoReplay,
-  type DemoDriver, type DemoTab,
+  CUES, DEMO_CUT_IN, DEMO_PIN, DEMO_REPORT, DEMO_TIMING, MOCHI_CUT_IN, MOCHI_PIN, MOCHI_REPORT, SCENARIOS, demoScenario,
+  demoSessionId, isDemoRequested, isDemoSession, relayPath, runDemoReplay, type DemoDriver, type DemoTab,
 } from "./demo";
 import { randomSessionId } from "./format";
 import { SimRelay, interruptIfSpeaking } from "./relay";
 import { SimSpeaker } from "./speech";
 
 /** Fake line: simulated clock, speech that takes real time, and server state that follows the frames. */
-function fakeLine(opts: { answerOk?: boolean; pinReplyMs?: number; rev1SpeechMs?: number } = {}) {
+function fakeLine(opts: { answerOk?: boolean; pinReplyMs?: number; rev1SpeechMs?: number; pin?: string } = {}) {
   const log: string[] = [];
   const state = { now: 0, speakUntil: 0, digits: "", verified: false, revision: 0, midSentenceAtBargeIn: null as boolean | null };
   const speak = (ms: number) => (state.speakUntil = state.now + ms);
@@ -22,7 +22,7 @@ function fakeLine(opts: { answerOk?: boolean; pinReplyMs?: number; rev1SpeechMs?
       log.push(`key:${digit}`);
       state.speakUntil = state.now; // DTMF cuts in on the greeting
       state.digits += digit;
-      if (state.digits === DEMO_PIN) {
+      if (state.digits === (opts.pin ?? DEMO_PIN)) {
         state.verified = true;
         speak(opts.pinReplyMs ?? 11_000);
       }
@@ -62,6 +62,42 @@ describe("?demo=1 gating", () => {
   it("the relay path adds demo=1 only for replays", () => {
     expect(relayPath(true)).toBe("/ws/relay?sim=1&demo=1");
     expect(relayPath(false)).toBe("/ws/relay?sim=1");
+  });
+});
+
+describe("?demo=2 · Mochi, cat, Easter lily", () => {
+  it("each flag selects its own case", () => {
+    expect(demoScenario("?demo=1")).toBe("biscuit");
+    expect(demoScenario("?demo=2")).toBe("mochi");
+    expect(isDemoRequested("?demo=2")).toBe(true);
+    for (const q of ["", "?demo=3", "?demo=mochi", "?demo=22"]) expect(demoScenario(q)).toBeNull();
+    expect(relayPath("2")).toBe("/ws/relay?sim=1&demo=2");
+    expect(relayPath("1")).toBe("/ws/relay?sim=1&demo=1");
+  });
+
+  it("scripts PIN 6280, the lily report and a bilingual vase-water barge-in", () => {
+    const m = SCENARIOS.mochi;
+    expect([m.pet, m.species, m.subject, m.pin]).toEqual(["Mochi", "cat", "Easter lily", "6280"]);
+    expect([m.pin, m.report, m.cutIn]).toEqual([MOCHI_PIN, MOCHI_REPORT, MOCHI_CUT_IN]);
+    expect(MOCHI_REPORT).toMatch(/Easter lily/);
+    expect(MOCHI_CUT_IN).toMatch(/^¡Espera! Wait.*licked.*lily vase.*thirty minutes ago/);
+    expect(m.cues.map((c) => c.step)).toEqual([1, 2, 3]);
+    expect(m.cues[0].label).toBe("Key PIN 6280");
+    expect(m.cues[2].label).toContain("vase water");
+    // tests/test_pawline.py parses these as plain double-quoted literals.
+    for (const s of [MOCHI_PIN, MOCHI_REPORT, MOCHI_CUT_IN]) expect(s).not.toContain('"');
+  });
+
+  it("runs the same guided replay, mid-sentence barge-in included, in about 25-30 s", async () => {
+    const { d, log, state } = fakeLine({ pin: MOCHI_PIN });
+    expect(await runDemoReplay(d, new AbortController().signal, undefined, SCENARIOS.mochi)).toBe("complete");
+    expect(log.filter((l) => !l.startsWith("cue:"))).toEqual([
+      "tab:care", "answer", ...[...MOCHI_PIN].map((x) => `key:${x}`), `say:${MOCHI_REPORT}`, "tab:transcript", `barge:${MOCHI_CUT_IN}`,
+      "tab:handoff",
+    ]);
+    expect(state.midSentenceAtBargeIn).toBe(true);
+    expect(state.now).toBeGreaterThanOrEqual(20_000);
+    expect(state.now).toBeLessThanOrEqual(30_000);
   });
 });
 

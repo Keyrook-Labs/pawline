@@ -4,8 +4,9 @@
  * Pure formatter over the deterministic case record. Every number comes from the toxicology
  * engine's own output (formula, mg/kg, band thresholds); nothing here re-derives a dose.
  */
+import { formatDiffValue } from "./diff";
 import { sentenceCase, TIER_LABEL } from "./meter";
-import type { Assessment, CaseData, Clinic, Handoff, Pet, Revision, Tier } from "./types";
+import type { Assessment, CaseData, Checklist, Clinic, Handoff, Pet, Revision, Tier } from "./types";
 
 export type SbarKey = "S" | "B" | "A" | "R";
 
@@ -24,7 +25,62 @@ export interface SbarBrief {
   sections: SbarSection[];
   flags: string[];
   footer: string;
+  /** The rest feeds the 1-page ER intake sheet. */
+  acuity: Acuity;
+  patient: PatientFields;
+  toxin: ToxinBlock;
+  /** ER protocol steps (feline lily: decontamination and IV fluid diuresis); empty for other toxins. */
+  plan: string[];
+  trail: TrailRow[];
+  checklist: Checklist;
+  arrival: Arrival;
 }
+
+export type AcuityCode = "RED" | "AMBER" | "GREEN";
+
+export interface Acuity {
+  code: AcuityCode;
+  label: string;
+  priority: string;
+  reason: string;
+}
+
+export interface PatientFields {
+  name: string;
+  signalment: string;
+  weight: string;
+}
+
+export interface ToxinBlock {
+  heading: string;
+  /** The one line a vet reads first: the dose arithmetic, or why no dose applies. */
+  headline: string;
+  lines: string[];
+  citations: string[];
+}
+
+export interface TrailRow {
+  revision: number;
+  at: number;
+  exposure: string;
+  triage: string;
+  bay: string;
+  change: string;
+}
+
+export interface Arrival {
+  eta: string;
+  detail: string;
+  destination: string;
+  transfer: string;
+}
+
+export const ACUITY_CODE: Record<Tier, AcuityCode> = {
+  CRITICAL_ER: "RED",
+  URGENT_ER: "AMBER",
+  VET_CALLBACK: "AMBER",
+  SAFE_MONITOR: "GREEN",
+};
 
 export interface SbarInput {
   caseData: CaseData | null;
@@ -65,7 +121,7 @@ export function etaMinutes(distanceMi: number, mph = URBAN_MPH): number {
   return Math.max(1, Math.round((distanceMi / mph) * 60));
 }
 
-const mgkg = (n: number) => `${n.toFixed(1)} mg/kg`;
+const mgkg = (n: number | null) => (n === null ? "no mg/kg" : `${n.toFixed(1)} mg/kg`);
 const signed = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(1)}`;
 
 /** "Theobromine thresholds (dog): mild GI ≥20 · cardiac ≥40 · seizure / critical ≥60 mg/kg". */
@@ -83,7 +139,16 @@ export function thresholdLine(a: Assessment): string {
   return `${compound} thresholds (${a.species}): ${steps.join(" · ")} mg/kg`;
 }
 
+export function isFelineLily(x: { toxin: string; species: string }): boolean {
+  return x.toxin === "lilies" && x.species === "cat";
+}
+
+export function weightText(kg: number | null | undefined, lb: number | null | undefined): string {
+  return typeof kg === "number" && typeof lb === "number" ? `${kg.toFixed(1)} kg (${lb.toFixed(1)} lb)` : "weight not reported";
+}
+
 export function citation(a: Assessment): string {
+  if (a.sources?.length) return a.sources.join(" ");
   let src = THRESHOLD_SOURCE[a.compound] ?? DEFAULT_SOURCE;
   if (a.compound === "xylitol" && a.species === "cat") src += " Merck reports this toxicosis in dogs only.";
   return a.note ? `${a.note} ${src}` : src;
@@ -95,12 +160,19 @@ export function revisionDelta(revisions: Revision[], doseIndependent = false): s
   const first = revisions[0].data;
   const last = revisions[revisions.length - 1];
   const now = last.data;
-  const dose = doseIndependent ? "" : `${mgkg(first.doseMgKg)} → ${mgkg(now.doseMgKg)} (${signed(now.doseMgKg - first.doseMgKg)}) · `;
-  const out = [
-    `Rev 1 → Rev ${last.revision}: ${dose}${TIER_LABEL[first.tier]} → ${TIER_LABEL[now.tier]} · ${first.erBayPriority} → ${now.erBayPriority}`,
-  ];
+  const dose =
+    doseIndependent || first.doseMgKg === null || now.doseMgKg === null
+      ? ""
+      : `${mgkg(first.doseMgKg)} → ${mgkg(now.doseMgKg)} (${signed(now.doseMgKg - first.doseMgKg)}) · `;
+  const unchanged = first.tier === now.tier && first.erBayPriority === now.erBayPriority;
+  const triage = unchanged
+    ? `still ${TIER_LABEL[now.tier]} (${now.erBayPriority})`
+    : `${TIER_LABEL[first.tier]} → ${TIER_LABEL[now.tier]} · ${first.erBayPriority} → ${now.erBayPriority}`;
+  const out = [`Rev 1 → Rev ${last.revision}: ${dose}${triage}`];
   // A corrected exposure explains itself; otherwise say why the case was amended.
-  if (first.toxinName !== now.toxinName || first.amount !== now.amount) {
+  if (doseIndependent && first.toxinName === now.toxinName && first.amount !== now.amount) {
+    out.push(`Exposure updated: ${first.amount} → ${now.amount}`);
+  } else if (first.toxinName !== now.toxinName || first.amount !== now.amount) {
     out.push(`Exposure corrected: ${first.amount} of ${first.toxinName} → ${now.amount} of ${now.toxinName}`);
   } else if (last.reason) out.push(`Why: ${last.reason}`);
   return out;
@@ -110,8 +182,70 @@ export function safetyFlags(a: Assessment, c: CaseData, pet: Pet | null): string
   const flags = [NO_EMESIS_FLAG, ...(a.emesis?.contraindications ?? [])];
   const allergies = c.allergies ?? pet?.allergies ?? null;
   if (allergies) flags.push(`Allergy on file: ${allergies}. Check before prescribing.`);
-  if (!c.verified) flags.push("Unverified caller: weight is owner-reported; re-weigh on intake.");
+  if (!c.verified) {
+    const weight = c.weightKg === null ? "no weight given; weigh" : "weight is owner-reported; re-weigh";
+    flags.push(`Unverified caller: ${weight} on intake.`);
+  }
   return [...new Set(flags)];
+}
+
+const contactClock = (mins: number | null | undefined) =>
+  mins !== null && mins !== undefined && Number.isFinite(mins) ? `~${Math.round(mins)} min ago` : "time unknown";
+
+/** Revision history, oldest first: what was known at each revision and how it was triaged. */
+export function revisionTrail(revisions: Revision[]): TrailRow[] {
+  return revisions.map((r, i) => {
+    const d = r.data;
+    const prev = i > 0 ? revisions[i - 1].data : null;
+    const dose = d.doseMgKg === null || d.anyExposure ? "" : `${mgkg(d.doseMgKg)} · `;
+    const added: string[] = [];
+    if (prev && prev.toxinName !== d.toxinName) added.push("substance");
+    else if (prev && prev.amount !== d.amount) added.push(d.toxin === "lilies" ? "exposure" : "amount");
+    if (prev && prev.symptoms !== d.symptoms) added.push("new signs");
+    if (prev && prev.minutesReported !== d.minutesReported) added.push("timing");
+    if (prev && prev.petName !== d.petName) added.push("clinic record");
+    return {
+      revision: r.revision,
+      at: r.at,
+      exposure: `${d.amount} · ${formatDiffValue("toxinName", d.toxinName)}`,
+      triage: `${dose}${TIER_LABEL[d.tier]} · ${d.erBayPriority}`,
+      bay: d.erBayCode,
+      change: prev ? `Updated: ${added.join(", ") || "details"}` : "First report",
+    };
+  });
+}
+
+function toxinBlock(a: Assessment, c: CaseData, mins: number | null | undefined): ToxinBlock {
+  const signs = `Expect ${a.expectedSigns}`;
+  if (isFelineLily(a)) {
+    return {
+      heading: "Feline lily contraindication",
+      headline: "No safe dose. Any true lily (Lilium / Hemerocallis) contact is nephrotoxic to cats.",
+      lines: [`Exposure: ${c.amount} · first contact ${contactClock(mins)}`, `No home emesis. ${signs}`],
+      citations: a.sources?.length ? a.sources : [citation(a)],
+    };
+  }
+  if (a.anyExposure || a.doseMgKg === null) {
+    return {
+      heading: "Dose-independent exposure",
+      headline: a.formula,
+      lines: [thresholdLine(a), `Band: ${sentenceCase(a.band)}. ${signs}`],
+      citations: [citation(a)],
+    };
+  }
+  return {
+    heading: "Exact toxin math",
+    headline: `${a.formula} = ${mgkg(a.doseMgKg)} ${a.compound}`,
+    lines: [thresholdLine(a), `Band: ${sentenceCase(a.band)}. ${signs}`],
+    citations: [citation(a)],
+  };
+}
+
+function acuityReason(a: Assessment, c: CaseData): string {
+  const signs = c.symptoms && c.symptoms !== "none reported" ? ` · ${c.symptoms}` : "";
+  if (isFelineLily(a)) return `True-lily exposure in a cat: acute kidney injury risk${signs}`;
+  if (a.anyExposure || a.doseMgKg === null) return `${sentenceCase(a.band)}${signs}`;
+  return `${mgkg(a.doseMgKg)} ${a.compound}, ${sentenceCase(a.band).toLowerCase()} band${signs}`;
 }
 
 export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, handoff }: SbarInput): SbarBrief | null {
@@ -120,21 +254,40 @@ export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, 
   const breed = c.breed ?? pet?.breed ?? null;
   const identity = [name ?? `Unverified ${c.species}`, name ? c.species : null, breed].filter(Boolean).join(" · ");
   const mins = a.minutesSinceIngestion ?? c.minutesSinceIngestion;
-  const when = mins !== null && mins !== undefined && Number.isFinite(mins) ? `~${Math.round(mins)} min ago` : "time unknown";
+  const when = contactClock(mins);
   const signs = c.symptoms && c.symptoms !== "none reported" ? c.symptoms : "none reported";
-  const dose = a.anyExposure ? "any exposure (dose-independent)" : `${a.formula} = ${mgkg(a.doseMgKg)} ${a.compound}`;
+  const independent = a.anyExposure || a.doseMgKg === null;
+  const dose = independent ? "any exposure (dose-independent)" : `${a.formula} = ${mgkg(a.doseMgKg)} ${a.compound}`;
+  const exposure =
+    a.toxin === "lilies"
+      ? `True lily exposure: ${c.amount} · first contact ${when} · signs: ${signs}`
+      : `${c.amount} of ${c.toxinName} ingested ${when} · signs: ${signs}`;
+  const lilyLines = isFelineLily(a)
+    ? [
+        "Contraindication: no safe dose of any true lily in a cat; petals, leaves, pollen and vase water are all nephrotoxic",
+        `Window: first contact ${when}; a delay of 18 h or more usually means irreversible kidney failure`,
+      ]
+    : [];
   const dist = clinic?.distance_mi ?? null;
-  const route = [`${c.erClinicName}, ${c.erClinicAddress} · bay ${c.erBayCode} (${c.erBayPriority})`];
+  const destination = `${c.erClinicName}, ${c.erClinicAddress} · bay ${c.erBayCode} (${c.erBayPriority})`;
+  const route = [destination];
+  let drive: string | null = null;
   if (dist !== null) {
-    route.push(`ETA ~${etaMinutes(dist)} min drive (${dist.toFixed(1)} mi at ${URBAN_MPH} mph est.)${clinic ? ` · intake wait ~${clinic.wait_min} min` : ""}`);
+    drive = `${dist.toFixed(1)} mi at ${URBAN_MPH} mph est.`;
+    route.push(`ETA ~${etaMinutes(dist)} min drive (${drive})${clinic ? ` · intake wait ~${clinic.wait_min} min` : ""}`);
   }
+  let transfer: string;
   if (handoff) {
     // A configured line arrives masked ("•••• 0199"); otherwise the server says it is simulated.
     const dvm = handoff.vetLine.startsWith("•") ? `on-call DVM (${handoff.vetLine})` : handoff.vetLine;
-    route.push(`Warm transfer to ${dvm}; whisper briefing plays before the owner is bridged`);
+    transfer = `Warm transfer to ${dvm}; whisper briefing plays before the owner is bridged`;
   } else {
-    route.push(FOLLOW_UP[c.tier]);
+    transfer = FOLLOW_UP[c.tier];
   }
+  route.push(transfer);
+  const goingIn = c.tier === "CRITICAL_ER" || c.tier === "URGENT_ER";
+  const age = pet?.age ?? null;
+  const sex = pet?.sex ? pet.sex.charAt(0).toUpperCase() + pet.sex.slice(1) : null;
 
   return {
     title: "Vet ER handoff",
@@ -144,17 +297,14 @@ export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, 
       {
         key: "S",
         label: "Situation",
-        lines: [
-          `${identity} · ${c.weightKg.toFixed(1)} kg (${c.weightLb.toFixed(1)} lb)`,
-          `${c.amount} of ${c.toxinName} ingested ${when} · signs: ${signs}`,
-        ],
+        lines: [`${identity} · ${weightText(c.weightKg, c.weightLb)}`, exposure],
       },
       {
         key: "B",
         label: "Background",
         lines: [
           `${c.owner ? `Owner ${c.owner}` : "Owner not on file"} · ${c.verified ? "verified clinic record (PIN)" : "unverified caller"}` +
-            `${pet?.age ? ` · ${pet.age}` : ""}`,
+            `${age ? ` · ${age}` : ""}`,
           c.verified
             ? `Allergies: ${c.allergies ?? "none on file"} · chronic: ${c.chronic ?? "none on file"}`
             : "Allergies and chronic conditions: unknown (no clinic record)",
@@ -163,13 +313,34 @@ export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, 
       {
         key: "A",
         label: "Assessment",
-        lines: [`Dose: ${dose}`, `Band: ${sentenceCase(a.band)} · expect ${a.expectedSigns}`, ...revisionDelta(revisions, a.anyExposure)],
+        lines: [
+          `Dose: ${dose}`,
+          ...lilyLines,
+          `Band: ${sentenceCase(a.band)} · expect ${a.expectedSigns}`,
+          ...revisionDelta(revisions, independent),
+        ],
         notes: [thresholdLine(a), citation(a)],
       },
-      { key: "R", label: "Recommendation", lines: route },
+      { key: "R", label: "Recommendation", lines: [...(a.erProtocol ?? []), ...route] },
     ],
     flags: safetyFlags(a, c, pet),
     footer: SBAR_FOOTER,
+    acuity: { code: ACUITY_CODE[c.tier], label: TIER_LABEL[c.tier], priority: c.erBayPriority, reason: acuityReason(a, c) },
+    patient: {
+      name: name ?? `Unverified ${c.species}`,
+      signalment: [sentenceCase(c.species), breed, sex, age].filter(Boolean).join(" · "),
+      weight: weightText(c.weightKg, c.weightLb),
+    },
+    toxin: toxinBlock(a, c, mins),
+    plan: a.erProtocol ?? [],
+    trail: revisionTrail(revisions),
+    checklist: a.checklist ?? { do: [], dont: a.doNot },
+    arrival: {
+      eta: dist === null ? "ETA unknown" : goingIn ? `ETA ~${etaMinutes(dist)} min` : `~${etaMinutes(dist)} min away`,
+      detail: [drive, clinic ? `intake wait ~${clinic.wait_min} min` : null].filter(Boolean).join(" · "),
+      destination,
+      transfer,
+    },
   };
 }
 

@@ -3,7 +3,7 @@
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
 Twilio Voice AI Hackathon · Track 1: The Voice AI Agent.
 
-![Pawline triage console mid-call: Rev 2 critical escalation, the held ER bay and what changed since Rev 1](docs/screenshot-console.png)
+![Pawline triage console after Biscuit's barge-in: the 4-step journey bar, Rev 2 critical escalation, the held ER bay and what changed since Rev 1](docs/screenshot-console.png)
 
 It is 11:30 PM. A caller says *"Biscuit just ate three bars of 70% dark chocolate!"*
 A receptionist can't do `mg/kg` toxicology in their head, and a generic chatbot will guess. Pawline:
@@ -17,10 +17,29 @@ A receptionist can't do `mg/kg` toxicology in their head, and a generic chatbot 
    **Rev 2** with a field-by-field diff and re-sends the SMS,
 6. ends the relay with `handoffData`, and Twilio's `<Connect action>` dials the on-call ER veterinarian, who hears a
    **private whisper briefing** before the owner is bridged,
-7. writes the same case up as an **SBAR brief** the ER team can copy or print.
+7. writes the same case up as an **SBAR brief** the ER team can copy, and a **1-page intake sheet** they can print.
 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
+
+## What's new in v2.2
+
+- **A second real case: Mochi, cat, Easter lily (`?demo=2`).** Any true-lily contact in a cat is `CRITICAL_ER` on the
+  first report: petal, leaf, pollen or vase water, at any weight, with no `mg/kg` shown because there is no safe dose.
+  Pawline says to leave now, never to induce vomiting, and asks once about pollen and vase water. When the owner cuts in
+  (*"¡Espera! Wait — she also licked the water in the lily vase, about thirty minutes ago!"*) the case becomes Rev 2,
+  the plan is decontamination plus 48–72 h of IV fluids, and the call is transferred to the ER vet.
+- **1-page Veterinary ER SBAR intake sheet**, previewed in the console as a white-paper document and printed from the
+  same layout: acuity banner, species and weight, exact toxin math or the feline lily contraindication with citations,
+  Rev 1 → Rev 2 trail, owner Do / Don't checklist and incoming ETA.
+- **4-step journey bar**: Species & Intake → Toxin / Dose Eval → Barge-in Re-check → ER SBAR Handoff, driven only by
+  what the engine has actually done. Step 4 opens the sheet.
+- **Safety fixes found while adding Mochi:** dose-independent toxins (lily, grapes) no longer print invented `mg/kg`
+  figures, a cat-lily caller is never asked for a weight first, lily of the valley or flame lily go straight to a vet
+  instead of being scored as a true lily, and a cat mentioned on a dog's record (or the reverse) is never scored with the
+  other animal's weight and thresholds.
+
+![Mochi's 1-page Veterinary ER SBAR intake sheet: RED acuity banner, ETA, feline lily contraindication with Merck and FDA citations, IV fluid plan, Rev 1 to Rev 2 trail and owner checklist](docs/screenshot-sbar.png)
 
 ## Quick start (offline, no keys needed)
 
@@ -29,38 +48,64 @@ python3.12 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 (cd web && npm ci && npm run build)
 .venv/bin/uvicorn server.main:app --port 8000 --workers 1
-open http://localhost:8000            # or http://localhost:8000/?demo=1 to run the guided replay
+open http://localhost:8000            # or ?demo=1 (Biscuit) / ?demo=2 (Mochi) to run a guided replay
 ```
 
-Click **Answer Line**, then follow the three triage cues under the keypad (`1 Key PIN 2409`, `2 Report ingestion`,
-`3 Cut in`). The browser line speaks the exact ConversationRelay wire protocol against `/ws/relay?sim=1`, so it
-exercises the same server code as a phone call. The OS voice is **off by default** (`OS Voice: Off` in the header): the
-simulator tracks speech timing for barge-in without playing robotic system TTS. Real calls are voiced by Neural2.
+Pick **Biscuit** or **Mochi** in the header, click **Answer Line**, then follow the three triage cues under the keypad
+(key the PIN, report the exposure, cut in). The browser line speaks the exact ConversationRelay wire protocol against
+`/ws/relay?sim=1`, so it exercises the same server code as a phone call. The OS voice is **off by default**
+(`OS Voice: Off` in the header): the simulator tracks speech timing for barge-in without playing robotic system TTS.
+Real calls are voiced by Neural2.
 
 For development with hot reload: `cd web && npm run dev` (proxies `/api`, `/ws` and `/twiml` to port 8000).
 
-## Guided replay (`?demo=1`)
+## Guided replays (`?demo=1`, `?demo=2`)
 
-Open `/?demo=1`, or click **Demo Call ▶** in the header. In about 25 seconds the console keys PIN `2409`, reports three
-bars of dark chocolate, cuts in mid-sentence with the baking chocolate correction and lands on the vet handoff.
+| | `?demo=1` | `?demo=2` |
+|---|---|---|
+| Patient | Biscuit · dog · 18.0 kg · PIN `2409` | Mochi · cat · 4.2 kg · PIN `6280` |
+| First report | three bars of 70% dark chocolate | chewed a petal off an Easter lily |
+| Rev 1 | 57.0 mg/kg, urgent | any exposure, critical |
+| Barge-in | it was baking chocolate, and he's shaking | she also licked the lily vase water 30 minutes ago |
+| Rev 2 | 86.7 mg/kg, critical, Lake Union | critical, IV fluid plan, Metro (dialysis-capable) |
 
-- It is not a recording. The browser sends real ConversationRelay frames to `/ws/relay?sim=1&demo=1`, and the tests
-  check that the backend replays the same frame sequence.
+Open the URL, or pick the case in the header and click **Demo Call ▶**. Each takes about 25 seconds and lands on the vet
+handoff. Switching case while a replay is on screen plays the other one.
+
+- It is not a recording. The browser sends real ConversationRelay frames to `/ws/relay?sim=1&demo=1` (or `demo=2`), and
+  the tests check that the backend replays the same frame sequence.
 - Each replay gets a fresh `SIM-DEMO-…` session with an in-memory database. It writes no case, audit row, SMS or PIN
   counter to the real database, uses no case number and never appears on the operator's `live` feed. Real calls ignore
-  `demo=1`.
+  `demo=`.
+- The replays are written for, and tested with, the default `mock` engine. A real model engine words and times its own
+  turns.
 - Line tones (ring, keypad, handoff chime) are WebAudio oscillators and stay silent until you click or press a key.
   Switch them off in the Protocol Inspector. **OS Voice** is off unless you turn it on.
 
 ## Vet ER handoff (SBAR)
 
-Once a dose is calculated, the **SMS & Vet Handoff** tab shows a Situation · Background · Assessment · Recommendation
-brief: safety flags (no home emesis, contraindications, allergies), the engine's own dose arithmetic, the Rev 1 → Rev 2
-change, the held bay and an estimated drive time. **Copy SBAR Brief** puts it on the clipboard as plain text, and
-**Print Vet Handoff** prints a one-page sheet.
+Once a case is open, the **SMS & Vet Handoff** tab shows a Situation · Background · Assessment · Recommendation brief:
+safety flags (no home emesis, contraindications, allergies), the engine's own dose arithmetic (or why no dose applies),
+the Rev 1 → Rev 2 change, the held bay and an estimated drive time. **Copy SBAR Brief** puts it on the clipboard as plain
+text.
 
-The chocolate thresholds match the Merck Veterinary Manual. Pawline's xylitol, ibuprofen and acetaminophen triage
-cut-offs are more conservative than Merck's figures, and the brief says so in its Assessment section.
+**Open 1-page ER sheet** (or journey step 4) previews the intake sheet as a white page, and **Print Vet Handoff** prints
+that same page on Letter or A4. A long call shrinks the type, and condenses a long revision trail, to stay on one page.
+
+Sources, as cited on the sheet:
+
+- Chocolate thresholds match the Merck Veterinary Manual. Pawline's xylitol, ibuprofen and acetaminophen cut-offs are
+  more conservative than Merck's figures, and the brief says so.
+- Feline true lilies: the Merck Veterinary Manual covers nephrotoxicity of *Lilium* and *Hemerocallis*, decontamination
+  and IV fluids at 2–3× maintenance for 48–72 hours
+  ([Houseplants and Ornamentals Toxic to Animals](https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals),
+  [Principles of Toxicosis Treatment](https://www.merckvetmanual.com/toxicology/toxicology-introduction/principles-of-toxicosis-treatment-in-animals)).
+  Its lily section does not mention pollen or vase water. Those, and the 18-hour treatment window, come from the FDA
+  ([Lovely Lilies and Curious Cats](https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination)).
+
+For a cat's first lily report Pawline holds the warm transfer for one question about pollen and vase water. The caller's
+next words transfer the call, whatever they are, and so does 45 seconds without a word from them. A first report that
+already includes vase water or any sign transfers at once.
 
 ## Real phone calls
 
@@ -71,13 +116,13 @@ and Twilio credentials, point your number's voice webhook at `POST {PUBLIC_BASE_
 
 | Piece | Where | Notes |
 |---|---|---|
-| Toxicology engine | `server/toxicology.py` | 8 toxins × dog/cat, `total_mg / weight_kg`, 4 tiers, symptom floors, emesis contraindications |
+| Toxicology engine | `server/toxicology.py` | 8 toxins × dog/cat, `total_mg / weight_kg`, 4 tiers, symptom floors, emesis contraindications, feline lily protocol and owner checklist |
 | Tools | `server/tools.py` | 6 audited tools, SQLite audit rows with latency, Rev diffs, SMS, whisper script |
 | Engines | `server/llm.py` | `mock` (default, offline), `anthropic` (`claude-haiku-4-5`), `openai` (`gpt-4.1-mini`), per-turn fallback |
 | Relay + API | `server/main.py` | TwiML, `/ws/relay`, `/ws/console/{id}` + `live`, token, outbound, sessions, isolated replays |
 | Security | `server/security.py` | HMAC-SHA1 signatures (HTTP + WS), 10/hr token limit, same-origin check |
-| Console | `web/src` | React 19 + TS + Vite, SVG `ToxinMeter`, ER bay map, chart + diff, SMS + SBAR + whisper cards, transcript |
-| Replay, SBAR, tones | `web/src/lib` | `demo.ts` guided replay, `sbar.ts` pure formatter, `foley.ts` WebAudio cues |
+| Console | `web/src` | React 19 + TS + Vite, journey bar, case switcher, dose meter, ER bay map, chart + diff, SMS + SBAR + whisper cards, ER intake sheet, transcript |
+| Replay, SBAR, journey, tones | `web/src/lib` | `demo.ts` two guided replays, `sbar.ts` pure formatter, `journey.ts` step logic, `foley.ts` WebAudio cues |
 
 ### The 8 toxins
 
@@ -89,27 +134,31 @@ and Twilio credentials, point your number's voice webhook at `POST {PUBLIC_BASE_
 | `xylitol` | 300 mg/piece gum | hypoglycemia ≥75, hepatic ≥500 mg/kg | same |
 | `ibuprofen` | 200 mg/tablet | GI ≥50, renal ≥100, CNS ≥175 mg/kg | half the thresholds |
 | `grapes_raisins` | dose-independent | any ingestion → `URGENT_ER`, dialysis center | `VET_CALLBACK` |
-| `lilies` | dose-independent | mild GI only → `SAFE_MONITOR` | any exposure → `CRITICAL_ER` |
+| `lilies` (true lilies only) | dose-independent | mild GI only → `SAFE_MONITOR` | any petal, leaf, pollen or vase water → `CRITICAL_ER`, no weight needed |
 | `acetaminophen` | 325 / 500 mg tablet | ≥75 mg/kg → `CRITICAL_ER` | any dose `URGENT_ER`, ≥10 mg/kg `CRITICAL_ER` |
 
-Tremors, seizures, collapse or breathing trouble raise the tier to `CRITICAL_ER` regardless of dose.
+Tremors, seizures, collapse or breathing trouble raise the tier to `CRITICAL_ER` regardless of dose. Other look-alikes
+such as peace, calla and Peruvian lilies still match the lily rule, which over-triages them in cats.
 
 ### Demo pet records
 
 | PIN | Pet | Owner |
 |---|---|---|
 | `2409` | Biscuit, Golden Retriever, dog, 39.7 lb / 18.0 kg, 11 months, sulfa allergy | Maya Chen |
-| `6280` | Mochi, Domestic Shorthair, cat, 9.5 lb / 4.31 kg, 4 years, mild asthma | Carlos Mendez |
+| `6280` | Mochi, Domestic Shorthair, cat, 9.3 lb / 4.2 kg, 4 years, mild asthma | Carlos Mendez |
 
 Five wrong PINs lock entry for 60 s (per caller number on real calls). Unverified callers can just state species and weight.
 
 ## Tests
 
 ```bash
-.venv/bin/pytest -v                                        # 77 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 104 Vitest tests
-.venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome idle + Rev 2 captures
+.venv/bin/pytest -q                                        # 152 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 142 Vitest tests
+.venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome: both replays, both ER sheets
 ```
+
+The capture script fails on clipping, overlap, any console error or warning, any HTTP 4xx/5xx, or an ER sheet that
+prints on more than one page. It has only been run on macOS with Google Chrome.
 
 ## Docs
 

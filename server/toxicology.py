@@ -10,6 +10,7 @@ All dose maths is ``total_mg / weight_kg``. No randomness, no model calls.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import Enum
 from typing import Iterable
@@ -183,7 +184,8 @@ TOXINS: dict[str, Toxin] = {
         mg_per_unit={"leaf": 1000, "flower": 3000, "petal": 300, "pollen": 10},
         default_unit="leaf",
         bands={
-            "cat": (Band("EMERGENCY · KIDNEY INJURY", 0, Tier.CRITICAL_ER, "acute kidney injury within 24-72 h"),),
+            "cat": (Band("EMERGENCY · KIDNEY INJURY", 0, Tier.CRITICAL_ER,
+                         "drooling, vomiting in 1-3 h; kidney failure in 24-72 h"),),
             "dog": (Band("MILD GI ONLY", 0, Tier.SAFE_MONITOR, "mild stomach upset"),),
         },
         any_exposure={"dog": True, "cat": True},
@@ -213,6 +215,29 @@ TOXINS: dict[str, Toxin] = {
     ),
 }
 
+# ---------------------------------------------------------------- feline true lilies
+LILY_ROUTES = ("petal", "leaf", "flower", "pollen", "vase water", "pollen or vase water")
+# Merck lists only Lilium and Hemerocallis as true lilies and nephrotoxic to cats. Pollen, vase water and the
+# 18-hour window come from the FDA: Merck's lily section does not mention them, so they are cited separately.
+FELINE_LILY_SOURCES = (
+    "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals; Principles of Toxicosis Treatment.",
+    "U.S. FDA: Lovely Lilies and Curious Cats (pollen, vase water, 18-hour window).",
+)
+FELINE_LILY_PROTOCOL = (
+    "Decontaminate: wash off pollen; if recent and neurologically appropriate, vet-induced emesis, antiemetic, "
+    "one dose of activated charcoal with cathartic.",
+    "IV fluid diuresis at 2–3× maintenance for 48–72 hours.",
+    "Baseline CBC, chemistry, urinalysis; renal values every 24 h for 72 h; dialysis if anuric.",
+)
+
+# Plants sold as "lilies" that are not true lilies but are dangerous through other toxins (heart, multi-organ).
+# They must never be scored by the true-lily rule, which calls a lily in a dog "safe to monitor".
+LOOKALIKE_LILY_RE = re.compile(
+    r"lil(?:y|ies)[\s-]+of[\s-]+the[\s-]+valley|lirios? de los valles|gloriosa(?:\s+lil(?:y|ies))?|"
+    r"(?:flame|glory)\s+lil(?:y|ies)",
+    re.IGNORECASE,
+)
+
 # Spoken/typed aliases, longest first so "dark chocolate" wins over "chocolate".
 TOXIN_ALIASES: list[tuple[str, str]] = sorted(
     [
@@ -239,11 +264,17 @@ NO_EMESIS_SIGNS = {"seizure", "collapse", "unconscious", "difficulty breathing",
 
 
 def resolve_toxin(text: str) -> str | None:
-    low = text.lower()
+    low = LOOKALIKE_LILY_RE.sub(" ", text.lower())
     for alias, key in TOXIN_ALIASES:
         if alias in low:
             return key
     return None
+
+
+def is_dose_independent(toxin_key: str | None, species: str | None) -> bool:
+    """True when any exposure sets the tier, so a mg/kg figure would be meaningless."""
+    tox, sp = TOXINS.get(toxin_key or ""), normalize_species(species)
+    return bool(tox and sp and tox.any_exposure[sp])
 
 
 def normalize_species(value: str | None) -> str | None:
@@ -296,7 +327,10 @@ def emesis_guidance(
         remaining = max(0, EMESIS_WINDOW_MIN - round(minutes_since))
     return {
         "homeInduction": False,
-        "instruction": "Do not induce vomiting at home unless a veterinarian tells you to.",
+        "instruction": (
+            "Never try to make a cat vomit at home; only a veterinarian can do that safely."
+            if species == "cat" else "Do not induce vomiting at home unless a veterinarian tells you to."
+        ),
         "vetMayConsider": not contraindications or contraindications == [
             "Hydrogen peroxide is unsafe for cats; never give it at home."
         ],
@@ -311,46 +345,103 @@ DONT_EN_ROUTE = [
     "No food, milk, oil or human medicine.",
     "Bring the wrapper or packaging.",
 ]
+CAT_NO_EMESIS = "Do not make your cat vomit at home: no peroxide, salt or fingers down the throat."
+
+
+def owner_checklist(toxin_key: str, species: str, tier: Tier, symptoms: Iterable[str]) -> dict[str, list[str]]:
+    """The DO / DON'T advice the owner is given, printed on the ER intake sheet."""
+    go_now = TIER_RANK[tier] >= TIER_RANK[Tier.URGENT_ER]
+    no_emesis = CAT_NO_EMESIS if species == "cat" else DONT_EN_ROUTE[0]
+    aspiration = ["Don't force water or anything into a weak or shaking pet."] if set(symptoms) & NO_EMESIS_SIGNS else []
+    item = "the plant or a photo of it" if toxin_key == "lilies" else "the wrapper or packaging"
+    if toxin_key == "lilies" and species == "cat":
+        return {
+            "do": [
+                "Leave for the emergency vet now.",
+                "Bring the lily, the vase or a photo of it.",
+                "Wipe visible pollen off the fur without delaying.",
+                "Tell the ER every contact and when.",
+            ],
+            "dont": [
+                "Don't make your cat vomit: no peroxide or salt.",
+                "Don't wait for symptoms: damage starts first.",
+                "No food, milk, oil or any medicine.",
+                *aspiration,
+            ],
+        }
+    return {
+        "do": [
+            "Leave for the emergency vet now." if go_now else "Watch for vomiting, restlessness or weakness.",
+            f"{'Bring' if go_now else 'Keep'} {item}.",
+            "Note when it was eaten and any new signs.",
+            "Put the rest of it out of reach.",
+        ],
+        "dont": [no_emesis, "No food, milk, oil or human medicine.", *aspiration],
+    }
 
 
 def assess(
     toxin_key: str,
     species: str,
-    weight_kg: float,
-    amount: float,
+    weight_kg: float | None,
+    amount: float | None,
     unit: str | None = None,
     minutes_since: float | None = None,
     symptoms: Iterable[str] = (),
     caustic: bool = False,
+    parts: Iterable[str] = (),
 ) -> dict:
+    """Score one exposure. Dose-independent toxins need neither weight nor amount and report no mg/kg.
+
+    ``parts`` are the routes of a lily exposure (petal, pollen, vase water...).
+    """
     if toxin_key not in TOXINS:
         raise ValueError(f"unknown toxin '{toxin_key}'")
     sp = normalize_species(species)
     if sp is None:
         raise ValueError(f"unsupported species '{species}'")
-    if weight_kg is None or weight_kg <= 0 or weight_kg > 120:
-        raise ValueError("weight_kg must be between 0 and 120")
-    if amount is None or amount < 0:
-        raise ValueError("amount must be >= 0")
     tox = TOXINS[toxin_key]
+    independent = tox.any_exposure[sp]
+    if weight_kg is None and not independent:
+        raise ValueError("weight_kg must be between 0 and 120")
+    if weight_kg is not None and (weight_kg <= 0 or weight_kg > 120):
+        raise ValueError("weight_kg must be between 0 and 120")
+    if (amount is None and not independent) or (amount is not None and amount < 0):
+        raise ValueError("amount must be >= 0")
     unit = unit or tox.default_unit
     if unit not in tox.mg_per_unit:
         unit = tox.default_unit
     symptoms = sorted(set(symptoms))
+    # A model may send one route as a bare string; anything that isn't a known route is dropped.
+    parts = [parts] if isinstance(parts, str) else list(parts)
+    parts = [p for p in dict.fromkeys(parts) if p in LILY_ROUTES] if toxin_key == "lilies" else []
 
-    total_mg = amount * tox.mg_per_unit[unit]
-    dose = total_mg / weight_kg
     bands = tox.bands[sp]
-    band = _band_for(bands, dose)
+    if independent:
+        total_mg = dose = None
+        counted = [format_amount(amount, unit)] if amount else []  # 0 means "nothing to count" (pollen, water)
+        routes = counted + [p for p in parts if not (counted and p == unit)]
+        amount_text = " + ".join(routes) or "amount not reported"
+        formula = f"Any exposure: {amount_text} (dose-independent)"
+        band = bands[0]
+    else:
+        total_mg = amount * tox.mg_per_unit[unit]
+        dose = total_mg / weight_kg
+        amount_text = format_amount(amount, unit)
+        formula = f"{amount_text} × {tox.mg_per_unit[unit]:g} mg = {total_mg:.0f} mg ÷ {weight_kg:.2f} kg"
+        band = _band_for(bands, dose)
     dose_tier = band.tier
     floor = symptom_floor(symptoms)
     tier = max_tier(dose_tier, floor)
     escalated_by_symptoms = TIER_RANK[floor] > TIER_RANK[dose_tier]
 
-    next_threshold = next((b.start for b in bands if b.start > dose), None)
+    next_threshold = None if dose is None else next((b.start for b in bands if b.start > dose), None)
     scale_max = max(b.start for b in bands) * 1.5 if len(bands) > 1 else 1.0
+    feline_lily = toxin_key == "lilies" and sp == "cat"
 
     dont = list(DONT_EN_ROUTE)
+    if sp == "cat":
+        dont[0] = CAT_NO_EMESIS
     em = emesis_guidance(sp, minutes_since, symptoms, caustic or tox.caustic)
     for c in em["contraindications"]:
         if c not in dont:
@@ -362,15 +453,17 @@ def assess(
         "toxinNameEs": tox.name_es,
         "compound": tox.compound,
         "species": sp,
-        "weightKg": round(weight_kg, 2),
-        "weightLb": kg_to_lb(weight_kg),
+        "weightKg": None if weight_kg is None else round(weight_kg, 2),
+        "weightLb": None if weight_kg is None else kg_to_lb(weight_kg),
         "amount": amount,
-        "unit": unit,
-        "mgPerUnit": round(tox.mg_per_unit[unit], 2),
-        "totalMg": round(total_mg, 1),
-        "doseMgKg": round(dose, 1),
-        "formula": f"{format_amount(amount, unit)} × {tox.mg_per_unit[unit]:g} mg = {total_mg:.0f} mg ÷ {weight_kg:.2f} kg",
-        "anyExposure": tox.any_exposure[sp],
+        "unit": unit if amount is not None else None,
+        "amountText": amount_text,
+        "exposureParts": parts,
+        "mgPerUnit": None if independent else round(tox.mg_per_unit[unit], 2),
+        "totalMg": None if total_mg is None else round(total_mg, 1),
+        "doseMgKg": None if dose is None else round(dose, 1),
+        "formula": formula,
+        "anyExposure": independent,
         "band": band.label,
         "expectedSigns": band.signs,
         "doseTier": dose_tier.value,
@@ -387,6 +480,9 @@ def assess(
         "minutesSinceIngestion": minutes_since,
         "emesis": em,
         "doNot": dont,
+        "checklist": owner_checklist(toxin_key, sp, tier, symptoms),
+        "erProtocol": list(FELINE_LILY_PROTOCOL) if feline_lily else [],
+        "sources": list(FELINE_LILY_SOURCES) if feline_lily else [],
         "note": tox.note,
         "disclaimer": DISCLAIMER,
     }

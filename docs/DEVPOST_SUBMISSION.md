@@ -7,7 +7,8 @@
 
 Pet poisonings peak in the evening and on holidays, when family vets are closed. Owners call whatever line answers,
 and the person on it can't turn "half a bar of 70% dark chocolate" and "22 pounds" into a theobromine dose. Chatbots
-guess. Wrong guesses either send a healthy dog to a $1,500 ER visit or keep a seizing dog at home.
+guess. Wrong guesses either send a healthy dog to a $1,500 ER visit or keep a seizing dog at home. Cats have a harsher
+version of the same problem: a few grains of lily pollen can destroy their kidneys while they still look fine.
 
 ## What it does
 
@@ -21,16 +22,24 @@ amends the case to a new revision with a field-by-field diff, and resends the SM
 `handoffData`; Twilio dials the on-call ER veterinarian, who hears a private whisper briefing before the owner is bridged.
 Callers can switch between English and Spanish mid-call.
 
-For the ER team, the console writes the case as an **SBAR brief** (Situation, Background, Assessment, Recommendation)
-with safety flags first, the dose arithmetic, the threshold source, what changed since Rev 1 and the estimated drive time.
-It copies as plain text or prints on one page.
+For a cat and a true lily there is no dose to compute. Pawline marks it critical on the first report, at any weight,
+says never to induce vomiting, asks once about pollen and vase water, and transfers to the ER vet on the next words (or
+after 45 seconds of silence) with a decontamination and IV fluid plan.
+
+For the ER team, the console writes the case as a **1-page Veterinary ER SBAR intake sheet**, previewed on screen and
+printed from the same layout: a RED or AMBER acuity banner, species and weight, the exact toxin math or the feline lily
+contraindication with its sources, the Rev 1 → Rev 2 trail, an owner Do / Don't checklist and the incoming ETA. A 4-step
+journey bar shows where the call stands: Species & Intake → Toxin / Dose Eval → Barge-in Re-check → ER SBAR Handoff.
 
 ## Try it in 25 seconds
 
-Open the console with `?demo=1` or click **Demo Call ▶**. Biscuit (PIN 2409, 18 kg) ate three bars of 70% dark chocolate:
-57.0 mg/kg, urgent. Mid-answer the owner cuts in (“¡Espera! Wait, it was baking chocolate”) and says he's shaking. The
-dose becomes 86.7 mg/kg, critical, and the vet handoff opens. The replay drives the live `/ws/relay` socket on a fresh,
-unsaved session, so it never touches real cases.
+- `?demo=1` · **Biscuit** (dog, 18 kg) ate three bars of 70% dark chocolate: 57.0 mg/kg, urgent. Mid-answer the owner cuts
+  in (“¡Espera! Wait, it was baking chocolate”) and says he's shaking. The dose becomes 86.7 mg/kg, critical.
+- `?demo=2` · **Mochi** (cat, 4.2 kg) chewed an Easter lily petal: critical at once. The owner cuts in: she also licked
+  the vase water 30 minutes ago. Decontamination, 48–72 h of IV fluids, and the vet handoff opens.
+
+Or pick the case in the header and click **Demo Call ▶**. The replays drive the live `/ws/relay` socket on a fresh,
+unsaved session, so they never touch real cases.
 
 ## How we built it
 
@@ -42,9 +51,10 @@ unsaved session, so it never touches real cases.
 - **Console:** React 19 + TypeScript + Vite. A bespoke SVG threshold meter with the Rev 1 → Rev 2 jump, an ER bay map,
   triage chart with revision diff, SMS, SBAR and whisper cards, a bilingual transcript with struck-through rolled-back
   speech, a protocol inspector showing every relay frame, and quiet WebAudio line tones (never OS speech).
-- **Tests:** 77 pytest tests (dose maths, TwiML, HMAC, PIN lockout, barge-in, handoff, Spanish switch, full call flow,
-  replay isolation) and 104 Vitest tests (replay frame parity, SBAR formatter, tone gating, DTMF, speech slicing, meter
-  projection, diff parsing, CSS hygiene).
+- **Tests:** 152 pytest tests (dose maths, feline lily routes, species guard, no-home-emesis rule, TwiML, HMAC, PIN
+  lockout, barge-in, handoff, silence fallback, Spanish, both replays) and 142 Vitest tests (replay parity, SBAR and intake
+  sheet, journey steps, tone gating, DTMF, speech slicing, meter projection, diff parsing, CSS hygiene). The web tests
+  format a fixture that a backend test checks against the live engine.
 
 ## Challenges
 
@@ -52,6 +62,9 @@ unsaved session, so it never touches real cases.
 - Parsing corrections like "baking chocolate, not the dark bars" or "TWO bars, not half a bar" without picking up the
   negated substance or amount.
 - Keeping the doctor in charge: the agent never recommends inducing vomiting and lists the contraindications instead.
+- Saying nothing that isn't true. A lily has no dose, so every `mg/kg` figure had to disappear from speech, SMS, whisper
+  and sheet for it, and "lily of the valley" had to stop matching the true-lily rule.
+- Knowing which animal the caller means when the record on file is a dog and the cat chewed the lily.
 
 ## What we're proud of
 
@@ -72,4 +85,4 @@ reference values and must be reviewed by a licensed veterinarian before clinical
 
 - Demo video: *(YouTube link)*
 - Repository: https://github.com/Keyrook-Labs/pawline
-- Screenshot: `docs/screenshot-console.png`
+- Screenshots: `docs/screenshot-console.png`, `docs/screenshot-sbar.png`

@@ -3,7 +3,7 @@
  * (setup / prompt / dtmf / interrupt in; text / language / end out) against /ws/relay?sim=1,
  * so the server code path is identical to a real PSTN or WebRTC call.
  */
-import { relayPath } from "./demo";
+import { relayPath, type DemoFlag } from "./demo";
 import { consoleProtocols } from "./format";
 import { parseConsoleMessage } from "./snapshot";
 import type { SimSpeaker } from "./speech";
@@ -29,8 +29,8 @@ export class SimRelay {
     private readonly base: string,
     readonly sessionId: string,
     private readonly handlers: RelayHandlers,
-    /** Guided replay: the server isolates the session in a throwaway store. */
-    readonly demo = false,
+    /** Guided replay (`true` = demo 1): the server isolates the session in a throwaway store. */
+    readonly demo: boolean | DemoFlag = false,
   ) {}
 
   connect(): Promise<void> {

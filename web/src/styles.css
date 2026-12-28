@@ -759,6 +759,58 @@ pre,
   font-weight: 600;
 }
 
+.case-switch {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--wash);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.case-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.case-on {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--elev-key);
+}
+
+.case-opt:disabled {
+  opacity: 0.55;
+}
+
+.case-face {
+  display: inline-flex;
+}
+
+.case-face .portrait {
+  box-shadow: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .meta-pill {
   font-size: 11.5px;
   font-weight: 600;
@@ -813,10 +865,123 @@ pre,
   padding: 18px 32px 14px;
 }
 
+/* clinical journey: 1 intake → 2 dose → 3 re-check → 4 SBAR */
+
+.journey {
+  flex: none;
+  margin-bottom: 12px;
+}
+
+.journey ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+}
+
+.step:first-child {
+  flex: 0 0 auto;
+}
+
+.step + .step::before {
+  content: "";
+  flex: 1;
+  min-width: 6px;
+  height: 1.5px;
+  margin: 0 5px;
+  background: var(--line-2);
+}
+
+.step-done + .step::before {
+  background: rgba(11, 93, 81, 0.32);
+}
+
+.step-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 1px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.step-n {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--sand);
+  color: var(--ink-3);
+}
+
+.step-detail {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: var(--wash);
+  border-radius: 999px;
+  padding: 1px 5px;
+}
+
+.step-done .step-body,
+.step-current .step-body {
+  color: var(--ink);
+}
+
+.step-done .step-n {
+  background: var(--teal);
+  color: #fff;
+}
+
+.step-current .step-n {
+  background: var(--paper);
+  color: var(--teal);
+  box-shadow: inset 0 0 0 1.5px var(--teal), 0 0 0 3px rgba(11, 93, 81, 0.1);
+}
+
+.step-skipped .step-n {
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.step-open .step-label {
+  color: var(--teal);
+  text-decoration: underline;
+  text-decoration-color: rgba(11, 93, 81, 0.3);
+  text-underline-offset: 3px;
+}
+
+.step-open:hover .step-label {
+  text-decoration-color: var(--teal);
+}
+
 /* clinical hero */
 
 .hero {
   flex: none;
+}
+
+.hero-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  margin-bottom: 10px;
 }
 
 .status-pill,
@@ -877,7 +1042,7 @@ pre,
   font-weight: 500;
   letter-spacing: -0.015em;
   line-height: 1.15;
-  margin: 8px 0 10px;
+  margin: 0;
   font-variation-settings: "opsz" 72;
 }
 
@@ -2142,6 +2307,11 @@ del.rolled {
   flex: none;
 }
 
+.sbar-open {
+  margin-left: auto;
+  font-size: 12px;
+}
+
 .sbar-grid {
   margin: 8px 0 0;
 }
@@ -2240,9 +2410,400 @@ del.rolled {
   font-variation-settings: "opsz" 24;
 }
 
-/* print-only vet handoff sheet */
+/* print-only copy of the intake sheet: laid out off-screen so it can size its own type to one page */
 .print-sheet {
-  display: none;
+  position: fixed;
+  top: 0;
+  left: -200vw;
+  width: 600px;
+  visibility: hidden;
+}
+
+/* ------------------------------------------- 1-page ER intake sheet */
+
+.sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(46, 40, 30, 0.46);
+  backdrop-filter: blur(3px);
+}
+
+.sheet-stage {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.sheet-stage .ip-paper {
+  width: min(640px, calc((100vh - 32px) * 8.5 / 11), calc(100vw - 268px));
+}
+
+.sheet-side {
+  width: 216px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--linen);
+  box-shadow: var(--elev-2);
+}
+
+.sheet-side h2 {
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.sheet-side p {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.sheet-side .sbar-actions {
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 0;
+}
+
+.sheet-side .btn {
+  height: 36px;
+  font-size: 13px;
+}
+
+/* All sizes below are in em against the paper's own width, so preview and print share one layout. */
+.ip-paper {
+  container-type: inline-size;
+  aspect-ratio: 8.5 / 11;
+  background: #ffffff;
+  color: var(--ink);
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1), 0 18px 48px rgba(15, 23, 42, 0.2);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.ip-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.66em;
+  padding: 2.5em 2.8em 2em;
+  font-size: calc(1.82cqw * var(--fit, 1));
+  line-height: 1.35;
+}
+
+.ip-page h1,
+.ip-page h2,
+.ip-page h3,
+.ip-page p,
+.ip-page dl,
+.ip-page dd,
+.ip-page ul,
+.ip-page ol {
+  margin: 0;
+}
+
+.ip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1em;
+  padding-bottom: 0.6em;
+  border-bottom: 0.18em solid var(--teal);
+}
+
+.ip-kicker {
+  font-size: 0.92em;
+  font-weight: 600;
+  color: var(--teal);
+}
+
+.ip-head h1 {
+  font-family: var(--serif);
+  font-size: 1.85em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.ip-case {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--ink-3);
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+
+.ip-case strong {
+  font-size: 1.45em;
+  color: var(--ink);
+}
+
+.ip-acuity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.2em;
+  padding: 0.6em 1em;
+  border-radius: 0.7em;
+}
+
+.ip-red {
+  background: var(--crit);
+  color: #ffffff;
+}
+
+.ip-amber {
+  background: #fce8c4;
+  color: #573604;
+  box-shadow: inset 0 0 0 0.14em var(--caution);
+}
+
+.ip-green {
+  background: #e4f2ea;
+  color: #14553d;
+}
+
+.ip-code strong {
+  display: block;
+  font-size: 1.9em;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+}
+
+.ip-code span {
+  font-size: 0.9em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ip-reason {
+  font-weight: 600;
+  font-size: 1.06em;
+}
+
+.ip-eta {
+  text-align: right;
+}
+
+.ip-eta strong {
+  display: block;
+  font-size: 1.5em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.ip-eta span {
+  font-size: 0.84em;
+  white-space: nowrap;
+}
+
+.ip-patient {
+  display: grid;
+  grid-template-columns: 0.8fr 2.3fr 1.3fr;
+  gap: 0.3em 1em;
+}
+
+.ip-patient dt {
+  font-size: 0.82em;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.ip-patient dd {
+  font-weight: 600;
+}
+
+.ip-weight {
+  font-size: 1.15em;
+  white-space: nowrap;
+}
+
+.ip-flags {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35em;
+}
+
+.ip-flags li {
+  font-size: 0.9em;
+  padding: 0.12em 0.75em;
+  border-radius: 999px;
+  background: #fbe9e7;
+  color: var(--crit-ink);
+}
+
+.ip-flags li:first-child {
+  font-weight: 700;
+}
+
+.ip-row {
+  display: grid;
+  grid-template-columns: 10.4em minmax(0, 1fr);
+  gap: 0.8em;
+  padding-top: 0.5em;
+  border-top: 1px solid var(--line-2);
+}
+
+.ip-key {
+  display: flex;
+  align-items: center;
+  align-self: start;
+  gap: 0.5em;
+  font-size: 0.93em;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.ip-key span {
+  width: 1.65em;
+  height: 1.65em;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 0.45em;
+  background: #edf5f2;
+  color: var(--teal);
+  font-family: var(--serif);
+}
+
+.ip-toxin h3 {
+  font-size: 0.93em;
+  font-weight: 700;
+  color: var(--teal);
+}
+
+.ip-headline {
+  font-weight: 700;
+  font-size: 1.08em;
+}
+
+.ip-cite {
+  font-size: 0.8em;
+  line-height: 1.3;
+  color: var(--ink-3);
+  margin-top: 0.15em;
+}
+
+.ip-plan {
+  padding-left: 1.25em;
+}
+
+.ip-block {
+  padding-top: 0.45em;
+  border-top: 1px solid var(--line-2);
+}
+
+.ip-block h2 {
+  font-family: var(--serif);
+  font-size: 1.12em;
+  font-weight: 600;
+  margin-bottom: 0.2em;
+}
+
+.ip-trail {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+.ip-trail th {
+  padding: 0 0.7em 0.15em 0;
+  text-align: left;
+  font-size: 0.92em;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.ip-trail td {
+  padding: 0.22em 0.7em 0.22em 0;
+  border-top: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.ip-trail td:first-child {
+  white-space: nowrap;
+}
+
+.ip-trail td:first-child span {
+  font-size: 0.9em;
+  color: var(--ink-3);
+}
+
+.ip-nowrap {
+  white-space: nowrap;
+}
+
+.ip-check {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.3em;
+}
+
+.ip-check h3 {
+  font-size: 0.93em;
+  font-weight: 700;
+}
+
+.ip-do {
+  color: var(--emerald);
+}
+
+.ip-dont {
+  color: var(--crit-ink);
+}
+
+.ip-check ul {
+  list-style: none;
+  padding: 0;
+}
+
+.ip-check li {
+  position: relative;
+  padding-left: 1.35em;
+  font-size: 0.93em;
+}
+
+.ip-check li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.3em;
+  width: 0.72em;
+  height: 0.72em;
+  border: 1px solid var(--ink-3);
+  border-radius: 0.18em;
+}
+
+.ip-sign {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1.2em;
+  margin-top: auto;
+  padding-top: 1.5em;
+}
+
+.ip-sign span {
+  border-top: 1px solid var(--ink-3);
+  padding-top: 0.2em;
+  font-size: 0.8em;
+  color: var(--ink-3);
+}
+
+.ip-foot {
+  font-size: 0.78em;
+  color: var(--ink-3);
 }
 
 /* tab 4 · audit log */
@@ -2497,8 +3058,9 @@ del.rolled {
 }
 
 @media print {
+  /* No browser margin: the paper carries its own, so the printout matches the preview. */
   @page {
-    margin: 16mm 14mm;
+    margin: 0;
   }
 
   html,
@@ -2509,82 +3071,25 @@ del.rolled {
   }
 
   body:has(.print-sheet) .app,
-  body:has(.print-sheet) .drawer {
+  body:has(.print-sheet) .drawer,
+  body:has(.print-sheet) .sheet-overlay {
     display: none !important;
   }
 
   .print-sheet {
-    display: block;
-    color: #172026;
-    font-family: var(--sans);
-    font-size: 11pt;
-    line-height: 1.45;
+    position: static;
+    width: auto;
+    visibility: visible;
   }
 
-  .ps-head {
-    padding-bottom: 8pt;
-    margin-bottom: 10pt;
-    border-bottom: 1.5pt solid #0b5d51;
-  }
-
-  .ps-brand {
-    font-size: 9pt;
-    color: #47525b;
-  }
-
-  .ps-head h1 {
-    font-family: var(--serif);
-    font-size: 20pt;
-    font-weight: 600;
-    margin: 2pt 0;
-  }
-
-  .ps-case {
-    font-weight: 600;
-  }
-
-  .ps-section {
+  /* 8.35in wide is 10.8in tall: one page on both Letter and A4. */
+  .print-sheet .ip-paper {
+    width: 100%;
+    max-width: 8.35in;
+    margin: 0 auto;
+    border-radius: 0;
+    box-shadow: none;
     break-inside: avoid;
-    margin-bottom: 9pt;
-  }
-
-  .ps-section h2 {
-    font-family: var(--serif);
-    font-size: 12.5pt;
-    font-weight: 600;
-    margin-bottom: 3pt;
-  }
-
-  .ps-key {
-    display: inline-block;
-    min-width: 14pt;
-    color: #0b5d51;
-  }
-
-  .ps-section ul {
-    margin: 0;
-    padding-left: 16pt;
-  }
-
-  .ps-note {
-    font-size: 9.5pt;
-    color: #47525b;
-  }
-
-  .ps-flags li {
-    color: #a3261f;
-  }
-
-  .ps-flags li:first-child {
-    font-weight: 700;
-  }
-
-  .ps-foot {
-    margin-top: 12pt;
-    padding-top: 6pt;
-    border-top: 0.75pt solid #d8d4cb;
-    font-size: 9pt;
-    color: #47525b;
   }
 }
 

@@ -127,6 +127,8 @@ describe("user-gesture gating", () => {
     expect([...listeners.keys()]).toEqual([...GESTURE_EVENTS]);
     listeners.get("pointerdown")!({ isTrusted: false } as Event);
     expect(foley.arm).not.toHaveBeenCalled();
+    listeners.get("keydown")!({ isTrusted: true, key: "Escape" } as unknown as Event); // no user activation
+    expect(foley.arm).not.toHaveBeenCalled();
     listeners.get("keydown")!({ isTrusted: true } as Event);
     expect(foley.arm).toHaveBeenCalledTimes(1);
     cleanup();

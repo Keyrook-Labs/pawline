@@ -56,6 +56,7 @@ class Slots:
     minutes_ago: float | None = None
     reported_at: float | None = None
     symptoms: set[str] = field(default_factory=set)
+    parts: list[str] = field(default_factory=list)  # lily exposure routes: petal, pollen, vase water...
 
     def minutes_since(self, now: float) -> float | None:
         if self.minutes_ago is None or self.reported_at is None:
@@ -90,6 +91,8 @@ class CallSession:
     revisions: list[dict] = field(default_factory=list)
     sms: list[dict] = field(default_factory=list)
     handoff: dict | None = None
+    # A cat's lily case is open and the warm transfer is owed after one exposure-history question.
+    transfer_pending: bool = False
 
     transcript: list[dict] = field(default_factory=list)
     tools: list[dict] = field(default_factory=list)
@@ -191,6 +194,7 @@ class CallSession:
                 "unit": self.slots.unit,
                 "minutesSinceIngestion": self.slots.minutes_since(now),
                 "symptoms": sorted(self.slots.symptoms),
+                "parts": self.slots.parts,
             },
             "assessment": self.assessment,
             "assessmentHistory": [
@@ -203,6 +207,7 @@ class CallSession:
             "revisions": self.revisions,
             "sms": self.sms,
             "handoff": self.handoff,
+            "transferPending": self.transfer_pending,
             "transcript": self.transcript,
             "tools": self.tools,
             "frames": self.frames[-80:],

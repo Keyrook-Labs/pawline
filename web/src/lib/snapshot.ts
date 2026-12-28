@@ -50,6 +50,8 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
     llm: str(s.llm, "mock"),
     pin,
     pet: obj(s.pet),
+    slots: obj(s.slots),
+    transferPending: s.transferPending === true,
     assessment: obj(s.assessment),
     assessmentHistory: arr(s.assessmentHistory),
     clinics: arr(s.clinics),

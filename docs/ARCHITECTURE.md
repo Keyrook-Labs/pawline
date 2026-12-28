@@ -33,11 +33,19 @@
    `/twiml/whisper` reads the case from SQLite (only a case ID travels in the URL) and plays the briefing to the vet
    only. Without `ER_VET_NUMBER`, the caller hears the clinic address and the call ends.
 
-## Guided replay
+## Guided replays
 
-`/ws/relay?sim=1&demo=1` runs the same call path with three differences: the session ID is forced to `SIM-DEMO-…`, its
-tools write to a throwaway `:memory:` database, and its snapshots never reach the `live` console feed. `demo=1` without
-`sim=1` is ignored, and `ALLOW_SIMULATOR=false` turns the replay off along with the simulator.
+`/ws/relay?sim=1&demo=1` (Biscuit) and `demo=2` (Mochi) run the same call path with three differences: the session ID is
+forced to `SIM-DEMO-…`, its tools write to a throwaway `:memory:` database, and its snapshots never reach the `live`
+console feed. `demo=` without `sim=1` is ignored, and `ALLOW_SIMULATOR=false` turns the replays off along with the
+simulator.
+
+## Feline true lilies
+
+A lily is dose-independent, so `calculate_toxin_risk` returns `doseMgKg: null`, needs no weight and records the exposure
+routes (petal, leaf, flower, pollen, vase water). Opening such a case for a cat sets `transfer_pending`. The next caller
+turn performs the warm transfer, adding anything new as a revision first. If nothing arrives for 45 seconds the relay
+loop transfers anyway, and a model engine that fails to escalate on that turn is overruled in code.
 
 ## Determinism boundary
 
@@ -49,10 +57,14 @@ back to it for a turn if the API errors.
 
 ## Safety rules in code
 
-- `homeInduction` is always `false`; every result carries "Do not induce vomiting at home unless a veterinarian tells you to."
+- `homeInduction` is always `false`. Dogs get "Do not induce vomiting at home unless a veterinarian tells you to"; cats get
+  "Never try to make a cat vomit at home".
 - Contraindications are listed explicitly: more than 120 minutes since ingestion, caustic substances, a pet that is
   shaking, seizing, weak or not alert, and hydrogen peroxide in cats.
 - Symptom floors: tremors, seizure, collapse, unconsciousness, breathing trouble, pale gums → `CRITICAL_ER`.
+- Species guard: a record describes one animal. A cat mentioned with a lily on a dog's record is scored as an unverified
+  cat; for other toxins, a caller naming only the other species is asked for that animal's weight.
+- Lily of the valley and flame lilies are not true lilies; they go straight to the on-call vet.
 - Every tool call is stored in `tool_calls` with arguments, result, latency and success.
 
 ## Security

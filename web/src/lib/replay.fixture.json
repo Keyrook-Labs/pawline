@@ -1,0 +1,970 @@
+{
+ "biscuit": {
+  "rev1": {
+   "pet": {
+    "name": "Biscuit",
+    "species": "dog",
+    "breed": "Golden Retriever",
+    "sex": "male",
+    "weightLb": 39.7,
+    "weightKg": 18.0,
+    "age": "11 months",
+    "owner": "Maya Chen",
+    "allergies": "Sulfa drugs",
+    "chronic": null,
+    "clinic": "Northgate Family Vet"
+   },
+   "slots": {
+    "species": "dog",
+    "weightKg": 18.0,
+    "toxin": "dark_chocolate",
+    "amount": 3.0,
+    "unit": "bar",
+    "minutesSinceIngestion": 15.0,
+    "symptoms": [],
+    "parts": []
+   },
+   "assessment": {
+    "toxin": "dark_chocolate",
+    "toxinName": "70% dark chocolate",
+    "toxinNameEs": "chocolate amargo al 70%",
+    "compound": "theobromine",
+    "species": "dog",
+    "weightKg": 18.0,
+    "weightLb": 39.7,
+    "amount": 3.0,
+    "unit": "bar",
+    "amountText": "3 bars",
+    "exposureParts": [],
+    "mgPerUnit": 342.0,
+    "totalMg": 1026.0,
+    "doseMgKg": 57.0,
+    "formula": "3 bars × 342 mg = 1026 mg ÷ 18.00 kg",
+    "anyExposure": false,
+    "band": "CARDIAC",
+    "expectedSigns": "racing heart, arrhythmia, hyperactivity",
+    "doseTier": "URGENT_ER",
+    "tier": "URGENT_ER",
+    "tierRank": 2,
+    "erRequired": true,
+    "escalatedBySymptoms": false,
+    "symptoms": [],
+    "nextThresholdMgKg": 60,
+    "bands": [
+     {
+      "label": "SAFE",
+      "start": 0,
+      "tier": "SAFE_MONITOR"
+     },
+     {
+      "label": "MILD GI",
+      "start": 20,
+      "tier": "VET_CALLBACK"
+     },
+     {
+      "label": "CARDIAC",
+      "start": 40,
+      "tier": "URGENT_ER"
+     },
+     {
+      "label": "SEIZURE / CRITICAL",
+      "start": 60,
+      "tier": "CRITICAL_ER"
+     }
+    ],
+    "scaleMax": 90.0,
+    "organ": "cardiac/neurologic",
+    "needsDialysis": false,
+    "minutesSinceIngestion": 15.0,
+    "emesis": {
+     "homeInduction": false,
+     "instruction": "Do not induce vomiting at home unless a veterinarian tells you to.",
+     "vetMayConsider": true,
+     "contraindications": [],
+     "windowMinutes": 120,
+     "windowRemainingMin": 105
+    },
+    "doNot": [
+     "Do not induce vomiting unless a vet tells you to.",
+     "No food, milk, oil or human medicine.",
+     "Bring the wrapper or packaging."
+    ],
+    "checklist": {
+     "do": [
+      "Leave for the emergency vet now.",
+      "Bring the wrapper or packaging.",
+      "Note when it was eaten and any new signs.",
+      "Put the rest of it out of reach."
+     ],
+     "dont": [
+      "Do not induce vomiting unless a vet tells you to.",
+      "No food, milk, oil or human medicine."
+     ]
+    },
+    "erProtocol": [],
+    "sources": [],
+    "note": "~228 mg theobromine per oz; a standard snack bar is 1.5 oz (42 g).",
+    "disclaimer": "Educational triage aid. Not a diagnosis; a licensed veterinarian makes the clinical decision.",
+    "revision": 1
+   },
+   "case": {
+    "caseId": "PAW-4091",
+    "revision": 1,
+    "tier": "URGENT_ER",
+    "band": "CARDIAC",
+    "doseMgKg": 57.0,
+    "totalMg": 1026.0,
+    "toxin": "dark_chocolate",
+    "toxinName": "70% dark chocolate",
+    "compound": "theobromine",
+    "amount": "3 bars",
+    "anyExposure": false,
+    "species": "dog",
+    "petName": "Biscuit",
+    "breed": "Golden Retriever",
+    "owner": "Maya Chen",
+    "allergies": "Sulfa drugs",
+    "chronic": null,
+    "weightKg": 18.0,
+    "weightLb": 39.7,
+    "minutesSinceIngestion": 15.0,
+    "minutesReported": 15.0,
+    "symptoms": "none reported",
+    "erClinicId": "lakeunion",
+    "erClinicName": "Lake Union 24/7 Pet ER",
+    "erClinicAddress": "1420 Fairview Ave N",
+    "erBayCode": "LKU-B6",
+    "erBayPriority": "P2",
+    "status": "HOLDING_BAY",
+    "language": "en-US",
+    "verified": true
+   },
+   "revisions": [
+    {
+     "revision": 1,
+     "data": {
+      "caseId": "PAW-4091",
+      "revision": 1,
+      "tier": "URGENT_ER",
+      "band": "CARDIAC",
+      "doseMgKg": 57.0,
+      "totalMg": 1026.0,
+      "toxin": "dark_chocolate",
+      "toxinName": "70% dark chocolate",
+      "compound": "theobromine",
+      "amount": "3 bars",
+      "anyExposure": false,
+      "species": "dog",
+      "petName": "Biscuit",
+      "breed": "Golden Retriever",
+      "owner": "Maya Chen",
+      "allergies": "Sulfa drugs",
+      "chronic": null,
+      "weightKg": 18.0,
+      "weightLb": 39.7,
+      "minutesSinceIngestion": 15.0,
+      "minutesReported": 15.0,
+      "symptoms": "none reported",
+      "erClinicId": "lakeunion",
+      "erClinicName": "Lake Union 24/7 Pet ER",
+      "erClinicAddress": "1420 Fairview Ave N",
+      "erBayCode": "LKU-B6",
+      "erBayPriority": "P2",
+      "status": "HOLDING_BAY",
+      "language": "en-US",
+      "verified": true
+     },
+     "diff": [],
+     "reason": "Initial triage",
+     "at": 1800000000.0
+    }
+   ],
+   "recommendedClinic": {
+    "id": "lakeunion",
+    "name": "Lake Union 24/7 Pet ER",
+    "address": "1420 Fairview Ave N",
+    "phone": "+1 206 555 0141",
+    "distance_mi": 3.1,
+    "wait_min": 8,
+    "oxygen": true,
+    "dialysis": false,
+    "map_x": 0.68,
+    "map_y": 0.3,
+    "bay_prefix": "LKU",
+    "capable": true,
+    "recommended": true
+   },
+   "handoff": null,
+   "transferPending": false
+  },
+  "rev2": {
+   "pet": {
+    "name": "Biscuit",
+    "species": "dog",
+    "breed": "Golden Retriever",
+    "sex": "male",
+    "weightLb": 39.7,
+    "weightKg": 18.0,
+    "age": "11 months",
+    "owner": "Maya Chen",
+    "allergies": "Sulfa drugs",
+    "chronic": null,
+    "clinic": "Northgate Family Vet"
+   },
+   "slots": {
+    "species": "dog",
+    "weightKg": 18.0,
+    "toxin": "baking_chocolate",
+    "amount": 4.0,
+    "unit": "square",
+    "minutesSinceIngestion": 15.0,
+    "symptoms": [
+     "tremors"
+    ],
+    "parts": []
+   },
+   "assessment": {
+    "toxin": "baking_chocolate",
+    "toxinName": "unsweetened baking chocolate",
+    "toxinNameEs": "chocolate para hornear",
+    "compound": "theobromine",
+    "species": "dog",
+    "weightKg": 18.0,
+    "weightLb": 39.7,
+    "amount": 4.0,
+    "unit": "square",
+    "amountText": "4 squares",
+    "exposureParts": [],
+    "mgPerUnit": 390.0,
+    "totalMg": 1560.0,
+    "doseMgKg": 86.7,
+    "formula": "4 squares × 390 mg = 1560 mg ÷ 18.00 kg",
+    "anyExposure": false,
+    "band": "SEIZURE / CRITICAL",
+    "expectedSigns": "tremors, seizures, collapse",
+    "doseTier": "CRITICAL_ER",
+    "tier": "CRITICAL_ER",
+    "tierRank": 3,
+    "erRequired": true,
+    "escalatedBySymptoms": false,
+    "symptoms": [
+     "tremors"
+    ],
+    "nextThresholdMgKg": null,
+    "bands": [
+     {
+      "label": "SAFE",
+      "start": 0,
+      "tier": "SAFE_MONITOR"
+     },
+     {
+      "label": "MILD GI",
+      "start": 20,
+      "tier": "VET_CALLBACK"
+     },
+     {
+      "label": "CARDIAC",
+      "start": 40,
+      "tier": "URGENT_ER"
+     },
+     {
+      "label": "SEIZURE / CRITICAL",
+      "start": 60,
+      "tier": "CRITICAL_ER"
+     }
+    ],
+    "scaleMax": 90.0,
+    "organ": "cardiac/neurologic",
+    "needsDialysis": false,
+    "minutesSinceIngestion": 15.0,
+    "emesis": {
+     "homeInduction": false,
+     "instruction": "Do not induce vomiting at home unless a veterinarian tells you to.",
+     "vetMayConsider": false,
+     "contraindications": [
+      "Pet is shaking, seizing, weak or not fully alert: high aspiration risk."
+     ],
+     "windowMinutes": 120,
+     "windowRemainingMin": 105
+    },
+    "doNot": [
+     "Do not induce vomiting unless a vet tells you to.",
+     "No food, milk, oil or human medicine.",
+     "Bring the wrapper or packaging.",
+     "Pet is shaking, seizing, weak or not fully alert: high aspiration risk."
+    ],
+    "checklist": {
+     "do": [
+      "Leave for the emergency vet now.",
+      "Bring the wrapper or packaging.",
+      "Note when it was eaten and any new signs.",
+      "Put the rest of it out of reach."
+     ],
+     "dont": [
+      "Do not induce vomiting unless a vet tells you to.",
+      "No food, milk, oil or human medicine.",
+      "Don't force water or anything into a weak or shaking pet."
+     ]
+    },
+    "erProtocol": [],
+    "sources": [],
+    "note": "~390 mg theobromine per oz; one baking square is 1 oz.",
+    "disclaimer": "Educational triage aid. Not a diagnosis; a licensed veterinarian makes the clinical decision.",
+    "revision": 2
+   },
+   "case": {
+    "caseId": "PAW-4091",
+    "revision": 2,
+    "tier": "CRITICAL_ER",
+    "band": "SEIZURE / CRITICAL",
+    "doseMgKg": 86.7,
+    "totalMg": 1560.0,
+    "toxin": "baking_chocolate",
+    "toxinName": "unsweetened baking chocolate",
+    "compound": "theobromine",
+    "amount": "4 squares",
+    "anyExposure": false,
+    "species": "dog",
+    "petName": "Biscuit",
+    "breed": "Golden Retriever",
+    "owner": "Maya Chen",
+    "allergies": "Sulfa drugs",
+    "chronic": null,
+    "weightKg": 18.0,
+    "weightLb": 39.7,
+    "minutesSinceIngestion": 15.0,
+    "minutesReported": 15.0,
+    "symptoms": "tremors",
+    "erClinicId": "lakeunion",
+    "erClinicName": "Lake Union 24/7 Pet ER",
+    "erClinicAddress": "1420 Fairview Ave N",
+    "erBayCode": "LKU-R1",
+    "erBayPriority": "P1",
+    "status": "HANDOFF",
+    "language": "en-US",
+    "verified": true
+   },
+   "revisions": [
+    {
+     "revision": 1,
+     "data": {
+      "caseId": "PAW-4091",
+      "revision": 1,
+      "tier": "URGENT_ER",
+      "band": "CARDIAC",
+      "doseMgKg": 57.0,
+      "totalMg": 1026.0,
+      "toxin": "dark_chocolate",
+      "toxinName": "70% dark chocolate",
+      "compound": "theobromine",
+      "amount": "3 bars",
+      "anyExposure": false,
+      "species": "dog",
+      "petName": "Biscuit",
+      "breed": "Golden Retriever",
+      "owner": "Maya Chen",
+      "allergies": "Sulfa drugs",
+      "chronic": null,
+      "weightKg": 18.0,
+      "weightLb": 39.7,
+      "minutesSinceIngestion": 15.0,
+      "minutesReported": 15.0,
+      "symptoms": "none reported",
+      "erClinicId": "lakeunion",
+      "erClinicName": "Lake Union 24/7 Pet ER",
+      "erClinicAddress": "1420 Fairview Ave N",
+      "erBayCode": "LKU-B6",
+      "erBayPriority": "P2",
+      "status": "HOLDING_BAY",
+      "language": "en-US",
+      "verified": true
+     },
+     "diff": [],
+     "reason": "Initial triage",
+     "at": 1800000000.0
+    },
+    {
+     "revision": 2,
+     "data": {
+      "caseId": "PAW-4091",
+      "revision": 2,
+      "tier": "CRITICAL_ER",
+      "band": "SEIZURE / CRITICAL",
+      "doseMgKg": 86.7,
+      "totalMg": 1560.0,
+      "toxin": "baking_chocolate",
+      "toxinName": "unsweetened baking chocolate",
+      "compound": "theobromine",
+      "amount": "4 squares",
+      "anyExposure": false,
+      "species": "dog",
+      "petName": "Biscuit",
+      "breed": "Golden Retriever",
+      "owner": "Maya Chen",
+      "allergies": "Sulfa drugs",
+      "chronic": null,
+      "weightKg": 18.0,
+      "weightLb": 39.7,
+      "minutesSinceIngestion": 15.0,
+      "minutesReported": 15.0,
+      "symptoms": "tremors",
+      "erClinicId": "lakeunion",
+      "erClinicName": "Lake Union 24/7 Pet ER",
+      "erClinicAddress": "1420 Fairview Ave N",
+      "erBayCode": "LKU-R1",
+      "erBayPriority": "P1",
+      "status": "HANDOFF",
+      "language": "en-US",
+      "verified": true
+     },
+     "diff": [
+      {
+       "field": "doseMgKg",
+       "before": 57.0,
+       "after": 86.7
+      },
+      {
+       "field": "tier",
+       "before": "URGENT_ER",
+       "after": "CRITICAL_ER"
+      },
+      {
+       "field": "erBayPriority",
+       "before": "P2",
+       "after": "P1"
+      },
+      {
+       "field": "erBayCode",
+       "before": "LKU-B6",
+       "after": "LKU-R1"
+      },
+      {
+       "field": "toxinName",
+       "before": "70% dark chocolate",
+       "after": "unsweetened baking chocolate"
+      },
+      {
+       "field": "amount",
+       "before": "3 bars",
+       "after": "4 squares"
+      },
+      {
+       "field": "totalMg",
+       "before": 1026.0,
+       "after": 1560.0
+      },
+      {
+       "field": "symptoms",
+       "before": "none reported",
+       "after": "tremors"
+      }
+     ],
+     "reason": "Caller correction (barge-in): substance 70% dark chocolate → unsweetened baking chocolate; amount 3 bars → 4 squares; new signs: tremors",
+     "at": 1800000000.0
+    }
+   ],
+   "recommendedClinic": {
+    "id": "lakeunion",
+    "name": "Lake Union 24/7 Pet ER",
+    "address": "1420 Fairview Ave N",
+    "phone": "+1 206 555 0141",
+    "distance_mi": 3.1,
+    "wait_min": 8,
+    "oxygen": true,
+    "dialysis": false,
+    "map_x": 0.68,
+    "map_y": 0.3,
+    "bay_prefix": "LKU",
+    "capable": true,
+    "recommended": true
+   },
+   "handoff": {
+    "reason": "CRITICAL_ER 86.7 mg/kg; signs: tremors",
+    "caseId": "PAW-4091",
+    "revision": 2,
+    "vetLine": "simulated on-call DVM",
+    "whisper": "Pawline E R briefing. Case PAW 4091, revision 2, CRITICAL ER. Biscuit, Golden Retriever, dog, 18.0 kilograms. unsweetened baking chocolate, 4 squares, 1560 milligrams theobromine, 86.7 milligrams per kilogram, ingested about 15 minutes ago. Signs: tremors. Allergy: Sulfa drugs. Bay LKU-R1 held at Lake Union 24/7 Pet ER. Connecting the owner now.",
+    "handoffData": {
+     "reason": "er_vet_handoff",
+     "sessionId": "SIM-DEMO-fixture1",
+     "caseId": "PAW-4091",
+     "revision": 2,
+     "tier": "CRITICAL_ER",
+     "doseMgKg": 86.7,
+     "language": "en-US",
+     "summary": "CRITICAL_ER 86.7 mg/kg; signs: tremors"
+    },
+    "connectAction": "/twiml/handoff",
+    "status": "bridging",
+    "at": 1800000000.0
+   },
+   "transferPending": false
+  }
+ },
+ "mochi": {
+  "rev1": {
+   "pet": {
+    "name": "Mochi",
+    "species": "cat",
+    "breed": "Domestic Shorthair",
+    "sex": "female",
+    "weightLb": 9.3,
+    "weightKg": 4.2,
+    "age": "4 years",
+    "owner": "Carlos Mendez",
+    "allergies": null,
+    "chronic": "Mild asthma",
+    "clinic": "Northgate Family Vet"
+   },
+   "slots": {
+    "species": "cat",
+    "weightKg": 4.2,
+    "toxin": "lilies",
+    "amount": 1.0,
+    "unit": "petal",
+    "minutesSinceIngestion": 5.0,
+    "symptoms": [],
+    "parts": [
+     "petal"
+    ]
+   },
+   "assessment": {
+    "toxin": "lilies",
+    "toxinName": "true lily (Lilium/Hemerocallis)",
+    "toxinNameEs": "lirio",
+    "compound": "lily nephrotoxin",
+    "species": "cat",
+    "weightKg": 4.2,
+    "weightLb": 9.3,
+    "amount": 1.0,
+    "unit": "petal",
+    "amountText": "1 petal",
+    "exposureParts": [
+     "petal"
+    ],
+    "mgPerUnit": null,
+    "totalMg": null,
+    "doseMgKg": null,
+    "formula": "Any exposure: 1 petal (dose-independent)",
+    "anyExposure": true,
+    "band": "EMERGENCY · KIDNEY INJURY",
+    "expectedSigns": "drooling, vomiting in 1-3 h; kidney failure in 24-72 h",
+    "doseTier": "CRITICAL_ER",
+    "tier": "CRITICAL_ER",
+    "tierRank": 3,
+    "erRequired": true,
+    "escalatedBySymptoms": false,
+    "symptoms": [],
+    "nextThresholdMgKg": null,
+    "bands": [
+     {
+      "label": "EMERGENCY · KIDNEY INJURY",
+      "start": 0,
+      "tier": "CRITICAL_ER"
+     }
+    ],
+    "scaleMax": 1.0,
+    "organ": "renal",
+    "needsDialysis": true,
+    "minutesSinceIngestion": 5.0,
+    "emesis": {
+     "homeInduction": false,
+     "instruction": "Never try to make a cat vomit at home; only a veterinarian can do that safely.",
+     "vetMayConsider": true,
+     "contraindications": [
+      "Hydrogen peroxide is unsafe for cats; never give it at home."
+     ],
+     "windowMinutes": 120,
+     "windowRemainingMin": 115
+    },
+    "doNot": [
+     "Do not make your cat vomit at home: no peroxide, salt or fingers down the throat.",
+     "No food, milk, oil or human medicine.",
+     "Bring the wrapper or packaging.",
+     "Hydrogen peroxide is unsafe for cats; never give it at home."
+    ],
+    "checklist": {
+     "do": [
+      "Leave for the emergency vet now.",
+      "Bring the lily, the vase or a photo of it.",
+      "Wipe visible pollen off the fur without delaying.",
+      "Tell the ER every contact and when."
+     ],
+     "dont": [
+      "Don't make your cat vomit: no peroxide or salt.",
+      "Don't wait for symptoms: damage starts first.",
+      "No food, milk, oil or any medicine."
+     ]
+    },
+    "erProtocol": [
+     "Decontaminate: wash off pollen; if recent and neurologically appropriate, vet-induced emesis, antiemetic, one dose of activated charcoal with cathartic.",
+     "IV fluid diuresis at 2–3× maintenance for 48–72 hours.",
+     "Baseline CBC, chemistry, urinalysis; renal values every 24 h for 72 h; dialysis if anuric."
+    ],
+    "sources": [
+     "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals; Principles of Toxicosis Treatment.",
+     "U.S. FDA: Lovely Lilies and Curious Cats (pollen, vase water, 18-hour window)."
+    ],
+    "note": "Any leaf, petal, pollen or vase water is an emergency for cats.",
+    "disclaimer": "Educational triage aid. Not a diagnosis; a licensed veterinarian makes the clinical decision.",
+    "revision": 1
+   },
+   "case": {
+    "caseId": "PAW-4091",
+    "revision": 1,
+    "tier": "CRITICAL_ER",
+    "band": "EMERGENCY · KIDNEY INJURY",
+    "doseMgKg": null,
+    "totalMg": null,
+    "toxin": "lilies",
+    "toxinName": "true lily (Lilium/Hemerocallis)",
+    "compound": "lily nephrotoxin",
+    "amount": "1 petal",
+    "anyExposure": true,
+    "species": "cat",
+    "petName": "Mochi",
+    "breed": "Domestic Shorthair",
+    "owner": "Carlos Mendez",
+    "allergies": null,
+    "chronic": "Mild asthma",
+    "weightKg": 4.2,
+    "weightLb": 9.3,
+    "minutesSinceIngestion": 5.0,
+    "minutesReported": 5,
+    "symptoms": "none reported",
+    "erClinicId": "metro",
+    "erClinicName": "Metro Veterinary Specialists",
+    "erClinicAddress": "5100 Meridian Ave",
+    "erBayCode": "MVS-R1",
+    "erBayPriority": "P1",
+    "status": "HANDOFF_PENDING",
+    "language": "en-US",
+    "verified": true
+   },
+   "revisions": [
+    {
+     "revision": 1,
+     "data": {
+      "caseId": "PAW-4091",
+      "revision": 1,
+      "tier": "CRITICAL_ER",
+      "band": "EMERGENCY · KIDNEY INJURY",
+      "doseMgKg": null,
+      "totalMg": null,
+      "toxin": "lilies",
+      "toxinName": "true lily (Lilium/Hemerocallis)",
+      "compound": "lily nephrotoxin",
+      "amount": "1 petal",
+      "anyExposure": true,
+      "species": "cat",
+      "petName": "Mochi",
+      "breed": "Domestic Shorthair",
+      "owner": "Carlos Mendez",
+      "allergies": null,
+      "chronic": "Mild asthma",
+      "weightKg": 4.2,
+      "weightLb": 9.3,
+      "minutesSinceIngestion": 5.0,
+      "minutesReported": 5,
+      "symptoms": "none reported",
+      "erClinicId": "metro",
+      "erClinicName": "Metro Veterinary Specialists",
+      "erClinicAddress": "5100 Meridian Ave",
+      "erBayCode": "MVS-R1",
+      "erBayPriority": "P1",
+      "status": "HANDOFF_PENDING",
+      "language": "en-US",
+      "verified": true
+     },
+     "diff": [],
+     "reason": "Initial triage",
+     "at": 1800000000.0
+    }
+   ],
+   "recommendedClinic": {
+    "id": "metro",
+    "name": "Metro Veterinary Specialists",
+    "address": "5100 Meridian Ave",
+    "phone": "+1 206 555 0199",
+    "distance_mi": 8.2,
+    "wait_min": 22,
+    "oxygen": true,
+    "dialysis": true,
+    "map_x": 0.86,
+    "map_y": 0.82,
+    "bay_prefix": "MVS",
+    "capable": true,
+    "recommended": true
+   },
+   "handoff": null,
+   "transferPending": true
+  },
+  "rev2": {
+   "pet": {
+    "name": "Mochi",
+    "species": "cat",
+    "breed": "Domestic Shorthair",
+    "sex": "female",
+    "weightLb": 9.3,
+    "weightKg": 4.2,
+    "age": "4 years",
+    "owner": "Carlos Mendez",
+    "allergies": null,
+    "chronic": "Mild asthma",
+    "clinic": "Northgate Family Vet"
+   },
+   "slots": {
+    "species": "cat",
+    "weightKg": 4.2,
+    "toxin": "lilies",
+    "amount": 1.0,
+    "unit": "petal",
+    "minutesSinceIngestion": 30.0,
+    "symptoms": [],
+    "parts": [
+     "petal",
+     "vase water"
+    ]
+   },
+   "assessment": {
+    "toxin": "lilies",
+    "toxinName": "true lily (Lilium/Hemerocallis)",
+    "toxinNameEs": "lirio",
+    "compound": "lily nephrotoxin",
+    "species": "cat",
+    "weightKg": 4.2,
+    "weightLb": 9.3,
+    "amount": 1.0,
+    "unit": "petal",
+    "amountText": "1 petal + vase water",
+    "exposureParts": [
+     "petal",
+     "vase water"
+    ],
+    "mgPerUnit": null,
+    "totalMg": null,
+    "doseMgKg": null,
+    "formula": "Any exposure: 1 petal + vase water (dose-independent)",
+    "anyExposure": true,
+    "band": "EMERGENCY · KIDNEY INJURY",
+    "expectedSigns": "drooling, vomiting in 1-3 h; kidney failure in 24-72 h",
+    "doseTier": "CRITICAL_ER",
+    "tier": "CRITICAL_ER",
+    "tierRank": 3,
+    "erRequired": true,
+    "escalatedBySymptoms": false,
+    "symptoms": [],
+    "nextThresholdMgKg": null,
+    "bands": [
+     {
+      "label": "EMERGENCY · KIDNEY INJURY",
+      "start": 0,
+      "tier": "CRITICAL_ER"
+     }
+    ],
+    "scaleMax": 1.0,
+    "organ": "renal",
+    "needsDialysis": true,
+    "minutesSinceIngestion": 30.0,
+    "emesis": {
+     "homeInduction": false,
+     "instruction": "Never try to make a cat vomit at home; only a veterinarian can do that safely.",
+     "vetMayConsider": true,
+     "contraindications": [
+      "Hydrogen peroxide is unsafe for cats; never give it at home."
+     ],
+     "windowMinutes": 120,
+     "windowRemainingMin": 90
+    },
+    "doNot": [
+     "Do not make your cat vomit at home: no peroxide, salt or fingers down the throat.",
+     "No food, milk, oil or human medicine.",
+     "Bring the wrapper or packaging.",
+     "Hydrogen peroxide is unsafe for cats; never give it at home."
+    ],
+    "checklist": {
+     "do": [
+      "Leave for the emergency vet now.",
+      "Bring the lily, the vase or a photo of it.",
+      "Wipe visible pollen off the fur without delaying.",
+      "Tell the ER every contact and when."
+     ],
+     "dont": [
+      "Don't make your cat vomit: no peroxide or salt.",
+      "Don't wait for symptoms: damage starts first.",
+      "No food, milk, oil or any medicine."
+     ]
+    },
+    "erProtocol": [
+     "Decontaminate: wash off pollen; if recent and neurologically appropriate, vet-induced emesis, antiemetic, one dose of activated charcoal with cathartic.",
+     "IV fluid diuresis at 2–3× maintenance for 48–72 hours.",
+     "Baseline CBC, chemistry, urinalysis; renal values every 24 h for 72 h; dialysis if anuric."
+    ],
+    "sources": [
+     "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals; Principles of Toxicosis Treatment.",
+     "U.S. FDA: Lovely Lilies and Curious Cats (pollen, vase water, 18-hour window)."
+    ],
+    "note": "Any leaf, petal, pollen or vase water is an emergency for cats.",
+    "disclaimer": "Educational triage aid. Not a diagnosis; a licensed veterinarian makes the clinical decision.",
+    "revision": 2
+   },
+   "case": {
+    "caseId": "PAW-4091",
+    "revision": 2,
+    "tier": "CRITICAL_ER",
+    "band": "EMERGENCY · KIDNEY INJURY",
+    "doseMgKg": null,
+    "totalMg": null,
+    "toxin": "lilies",
+    "toxinName": "true lily (Lilium/Hemerocallis)",
+    "compound": "lily nephrotoxin",
+    "amount": "1 petal + vase water",
+    "anyExposure": true,
+    "species": "cat",
+    "petName": "Mochi",
+    "breed": "Domestic Shorthair",
+    "owner": "Carlos Mendez",
+    "allergies": null,
+    "chronic": "Mild asthma",
+    "weightKg": 4.2,
+    "weightLb": 9.3,
+    "minutesSinceIngestion": 30.0,
+    "minutesReported": 30,
+    "symptoms": "none reported",
+    "erClinicId": "metro",
+    "erClinicName": "Metro Veterinary Specialists",
+    "erClinicAddress": "5100 Meridian Ave",
+    "erBayCode": "MVS-R1",
+    "erBayPriority": "P1",
+    "status": "HANDOFF",
+    "language": "en-US",
+    "verified": true
+   },
+   "revisions": [
+    {
+     "revision": 1,
+     "data": {
+      "caseId": "PAW-4091",
+      "revision": 1,
+      "tier": "CRITICAL_ER",
+      "band": "EMERGENCY · KIDNEY INJURY",
+      "doseMgKg": null,
+      "totalMg": null,
+      "toxin": "lilies",
+      "toxinName": "true lily (Lilium/Hemerocallis)",
+      "compound": "lily nephrotoxin",
+      "amount": "1 petal",
+      "anyExposure": true,
+      "species": "cat",
+      "petName": "Mochi",
+      "breed": "Domestic Shorthair",
+      "owner": "Carlos Mendez",
+      "allergies": null,
+      "chronic": "Mild asthma",
+      "weightKg": 4.2,
+      "weightLb": 9.3,
+      "minutesSinceIngestion": 5.0,
+      "minutesReported": 5,
+      "symptoms": "none reported",
+      "erClinicId": "metro",
+      "erClinicName": "Metro Veterinary Specialists",
+      "erClinicAddress": "5100 Meridian Ave",
+      "erBayCode": "MVS-R1",
+      "erBayPriority": "P1",
+      "status": "HANDOFF_PENDING",
+      "language": "en-US",
+      "verified": true
+     },
+     "diff": [],
+     "reason": "Initial triage",
+     "at": 1800000000.0
+    },
+    {
+     "revision": 2,
+     "data": {
+      "caseId": "PAW-4091",
+      "revision": 2,
+      "tier": "CRITICAL_ER",
+      "band": "EMERGENCY · KIDNEY INJURY",
+      "doseMgKg": null,
+      "totalMg": null,
+      "toxin": "lilies",
+      "toxinName": "true lily (Lilium/Hemerocallis)",
+      "compound": "lily nephrotoxin",
+      "amount": "1 petal + vase water",
+      "anyExposure": true,
+      "species": "cat",
+      "petName": "Mochi",
+      "breed": "Domestic Shorthair",
+      "owner": "Carlos Mendez",
+      "allergies": null,
+      "chronic": "Mild asthma",
+      "weightKg": 4.2,
+      "weightLb": 9.3,
+      "minutesSinceIngestion": 30.0,
+      "minutesReported": 30,
+      "symptoms": "none reported",
+      "erClinicId": "metro",
+      "erClinicName": "Metro Veterinary Specialists",
+      "erClinicAddress": "5100 Meridian Ave",
+      "erBayCode": "MVS-R1",
+      "erBayPriority": "P1",
+      "status": "HANDOFF",
+      "language": "en-US",
+      "verified": true
+     },
+     "diff": [
+      {
+       "field": "amount",
+       "before": "1 petal",
+       "after": "1 petal + vase water"
+      },
+      {
+       "field": "minutesReported",
+       "before": 5,
+       "after": 30
+      }
+     ],
+     "reason": "Caller correction (barge-in): exposure 1 petal → 1 petal + vase water",
+     "at": 1800000000.0
+    }
+   ],
+   "recommendedClinic": {
+    "id": "metro",
+    "name": "Metro Veterinary Specialists",
+    "address": "5100 Meridian Ave",
+    "phone": "+1 206 555 0199",
+    "distance_mi": 8.2,
+    "wait_min": 22,
+    "oxygen": true,
+    "dialysis": true,
+    "map_x": 0.86,
+    "map_y": 0.82,
+    "bay_prefix": "MVS",
+    "capable": true,
+    "recommended": true
+   },
+   "handoff": {
+    "reason": "CRITICAL_ER EMERGENCY · KIDNEY INJURY",
+    "caseId": "PAW-4091",
+    "revision": 2,
+    "vetLine": "simulated on-call DVM",
+    "whisper": "Pawline E R briefing. Case PAW 4091, revision 2, CRITICAL ER. Mochi, Domestic Shorthair, cat, 4.2 kilograms. True lily (Lilium/Hemerocallis) exposure: 1 petal + vase water, dose independent, first contact about 30 minutes ago. Signs: none reported. Plan: decontamination, then I V fluid diuresis for 48 to 72 hours with daily renal values. Chronic: Mild asthma. Bay MVS-R1 held at Metro Veterinary Specialists. Connecting the owner now.",
+    "handoffData": {
+     "reason": "er_vet_handoff",
+     "sessionId": "SIM-DEMO-fixture2",
+     "caseId": "PAW-4091",
+     "revision": 2,
+     "tier": "CRITICAL_ER",
+     "doseMgKg": null,
+     "language": "en-US",
+     "summary": "CRITICAL_ER EMERGENCY · KIDNEY INJURY"
+    },
+    "connectAction": "/twiml/handoff",
+    "status": "bridging",
+    "at": 1800000000.0
+   },
+   "transferPending": false
+  }
+ }
+}

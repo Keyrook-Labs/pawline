@@ -21,7 +21,8 @@ log = logging.getLogger("pawline.tools")
 PIN_MAX_FAILURES = 5
 PIN_LOCKOUT_SECONDS = 60
 
-DIFF_FIELDS = ["doseMgKg", "tier", "erBayPriority", "erBayCode", "toxinName", "amount", "totalMg", "symptoms", "erClinicName"]
+DIFF_FIELDS = ["doseMgKg", "tier", "erBayPriority", "erBayCode", "toxinName", "amount", "totalMg", "symptoms", "erClinicName",
+               "minutesReported", "petName", "weightKg"]
 
 TOOL_SCHEMAS: list[dict] = [
     {
@@ -42,7 +43,11 @@ TOOL_SCHEMAS: list[dict] = [
             "type": "object",
             "properties": {
                 "toxin": {"type": "string", "enum": sorted(tx.TOXINS)},
-                "amount": {"type": "number", "description": "Quantity in the given unit, e.g. 0.5 for half a bar"},
+                "amount": {"type": "number", "description": "Quantity in the given unit, e.g. 0.5 for half a bar. "
+                           "Use 0 for a lily exposure with nothing to count (pollen, vase water)."},
+                "exposure_parts": {"type": "array", "items": {"type": "string",
+                                   "enum": ["petal", "leaf", "flower", "pollen", "vase water"]},
+                                   "description": "True lilies only: every route the pet had."},
                 "unit": {"type": "string", "description": "bar, oz, g, square, piece, tablet, extra_strength, grape, raisin, handful, leaf, flower, petal, pollen, mg"},
                 "species": {"type": "string", "enum": ["dog", "cat"]},
                 "weight_kg": {"type": "number"},
@@ -94,9 +99,6 @@ TOOL_SCHEMAS: list[dict] = [
 
 class ToolError(Exception):
     pass
-
-
-_fmt_amount = tx.format_amount
 
 
 def _mask(number: str | None) -> str | None:
@@ -185,6 +187,10 @@ class ToolRunner:
             "owner": pet["owner_name"], "allergies": pet["allergies"], "chronic": pet["chronic"],
             "clinic": pet["clinic"],
         }
+        if s.slots.toxin and s.slots.species and pet["species"] != s.slots.species:
+            # The caller is describing another animal: this record must not rewrite that animal's case.
+            return {"ok": False, "found": False, "speciesMismatch": True, "pet": public,
+                    "error": f"record is a {pet['species']}; the exposure reported is a {s.slots.species}"}
         s.pet = public
         s.slots.species = pet["species"]
         s.slots.weight_kg = pet["weight_kg"]
@@ -202,11 +208,15 @@ class ToolRunner:
             weight_kg = tx.lb_to_kg(float(args["weight_lb"]))
         if weight_kg is None:
             weight_kg = s.slots.weight_kg or (s.pet or {}).get("weightKg")
-        if species is None or weight_kg is None:
+        independent = tx.is_dose_independent(toxin, species)
+        if species is None or (weight_kg is None and not independent):
             raise ToolError("species and weight are required (verify PIN or ask the caller)")
         amount = args.get("amount", s.slots.amount)
-        if amount is None:
+        if amount is None and not independent:
             amount = 1
+        parts = args.get("exposure_parts")
+        if parts is None:
+            parts = s.slots.parts
         minutes = args.get("minutes_since_ingestion")
         if minutes is None:
             minutes = s.slots.minutes_since(self.clock())
@@ -214,13 +224,15 @@ class ToolRunner:
         if symptoms is None:
             symptoms = sorted(s.slots.symptoms)
         result = tx.assess(
-            toxin, species, float(weight_kg), float(amount), args.get("unit") or s.slots.unit,
-            minutes, symptoms,
+            toxin, species, None if weight_kg is None else float(weight_kg),
+            None if amount is None else float(amount), args.get("unit") or s.slots.unit,
+            minutes, symptoms, parts=parts,
         )
         # Keep session slots in sync with what was actually assessed.
         s.slots.toxin, s.slots.species, s.slots.weight_kg = toxin, result["species"], result["weightKg"]
         s.slots.amount, s.slots.unit = result["amount"], result["unit"]
         s.slots.symptoms = set(result["symptoms"])
+        s.slots.parts = result["exposureParts"] or s.slots.parts
         if s.assessment is not None:
             s.assessment_history.append({**s.assessment, "revision": (s.case or {}).get("revision")})
         s.assessment = result
@@ -268,7 +280,8 @@ class ToolRunner:
             "toxin": a["toxin"],
             "toxinName": a["toxinName"],
             "compound": a["compound"],
-            "amount": _fmt_amount(a["amount"], a["unit"]),
+            "amount": a["amountText"],
+            "anyExposure": a["anyExposure"],
             "species": a["species"],
             "petName": pet.get("name"),
             "breed": pet.get("breed"),
@@ -278,6 +291,7 @@ class ToolRunner:
             "weightKg": a["weightKg"],
             "weightLb": a["weightLb"],
             "minutesSinceIngestion": a["minutesSinceIngestion"],
+            "minutesReported": s.slots.minutes_ago,
             "symptoms": ", ".join(a["symptoms"]) or "none reported",
             "erClinicId": clinic["id"],
             "erClinicName": clinic["name"],
@@ -289,6 +303,11 @@ class ToolRunner:
             "verified": s.pet is not None,
         }
 
+    def _note_owed_transfer(self, case: dict) -> None:
+        """Any cat with a true-lily case is owed a warm transfer, whichever engine is driving."""
+        s = self.session
+        s.transfer_pending = s.handoff is None and case["toxin"] == "lilies" and case["species"] == "cat"
+
     def create_or_update_triage_case(self, args: dict) -> dict:
         s = self.session
         if s.case is None:
@@ -297,6 +316,7 @@ class ToolRunner:
             reason = args.get("reason") or "Initial triage"
             self.db.save_case(case_id, s.session_id, 1, data, [], reason)
             s.case = data
+            self._note_owed_transfer(data)
             s.revisions = [{"revision": 1, "data": data, "diff": [], "reason": reason, "at": self.clock()}]
             if s.assessment is not None:
                 s.assessment["revision"] = 1
@@ -314,6 +334,7 @@ class ToolRunner:
         reason = args.get("reason") or "Caller correction"
         self.db.save_case(prev["caseId"], s.session_id, revision, data, diff, reason)
         s.case = data
+        self._note_owed_transfer(data)
         s.revisions.append({"revision": revision, "data": data, "diff": diff, "reason": reason, "at": self.clock()})
         if s.assessment is not None:
             s.assessment["revision"] = revision
@@ -326,32 +347,63 @@ class ToolRunner:
         a = s.assessment
         if c is None or a is None:
             raise ToolError("no triage case to send")
+        es = s.is_spanish
         name = c.get("petName") or ("Your dog" if c["species"] == "dog" else "Your cat")
         minutes = a.get("minutesSinceIngestion")
-        when = f"~{minutes:.0f} min ago" if minutes is not None else "time unknown"
-        dose = "ANY exposure" if a["anyExposure"] else f"{a['doseMgKg']} mg/kg"
-        if s.is_spanish:
+        if minutes is None:
+            when = "hora desconocida" if es else "time unknown"
+        else:
+            when = f"hace ~{minutes:.0f} min" if es else f"~{minutes:.0f} min ago"
+        lily = a["toxin"] == "lilies"
+        feline_lily = lily and c["species"] == "cat"
+        weight = "" if c["weightKg"] is None else f" · {c['weightKg']} kg" + ("" if es else f" ({c['weightLb']} lb)")
+        if not a["anyExposure"]:
+            dose = f"{a['totalMg']:.0f} mg {a['compound']} = {a['doseMgKg']} mg/kg"
+        elif feline_lily:
+            dose = ("Cualquier contacto es una emergencia en gatos: no hay dosis segura." if es else
+                    "Any exposure is an emergency for cats: there is no safe dose.")
+        elif lily:
+            dose = ("En perros los lirios verdaderos causan malestar digestivo leve." if es else
+                    "In dogs, true lilies cause only mild stomach upset.")
+        else:
+            dose = ("Cualquier cantidad cuenta: no hay dosis segura conocida." if es else
+                    "Any amount counts: no safe dose is established.")
+        if es:
             lines = [
                 f"PAWLINE {c['caseId']} Rev {c['revision']} · {c['tier']}",
-                f"{name} · {c['species']} · {c['weightKg']} kg",
+                f"{name} · {c['species']}{weight}",
                 f"{a['toxinNameEs']}: {c['amount']}",
-                f"{a['totalMg']:.0f} mg {a['compound']} = {dose}",
-                f"Ingerido {when}",
+                dose,
+                f"{'Contacto' if lily else 'Ingerido'} {when}",
                 f"Vaya a: {c['erClinicName']}, {c['erClinicAddress']} · Bahía {c['erBayCode']} ({c['erBayPriority']})",
                 "NO: inducir vómito sin indicación del vet; NO dar comida, leche ni medicinas.",
                 "Lleve el envoltorio. Ayuda educativa, no diagnóstico veterinario.",
             ]
+            if feline_lily:
+                lines[-2:] = [
+                    "En urgencias: descontaminación y suero IV de 48 a 72 h.",
+                    "NO provoque el vómito en casa. NO dar comida, leche ni medicinas.",
+                    "Lleve la planta o el florero. Ayuda educativa, no diagnóstico veterinario.",
+                ]
         else:
             lines = [
                 f"PAWLINE {c['caseId']} Rev {c['revision']} · {c['tier']}",
-                f"{name} · {c['species']} · {c['weightKg']} kg ({c['weightLb']} lb)",
+                f"{name} · {c['species']}{weight}",
                 f"{a['toxinName']}: {c['amount']}",
-                f"{a['totalMg']:.0f} mg {a['compound']} = {dose}",
-                f"Ingested {when}" + (f" · signs: {c['symptoms']}" if a["symptoms"] else ""),
+                dose,
+                f"{'Exposed' if lily else 'Ingested'} {when}" + (f" · signs: {c['symptoms']}" if a["symptoms"] else ""),
                 f"Go to: {c['erClinicName']}, {c['erClinicAddress']} · Bay {c['erBayCode']} ({c['erBayPriority']})",
                 "Do NOT induce vomiting unless a vet tells you to. No food, milk or human meds.",
                 "Bring the wrapper. Educational triage aid, not a DVM diagnosis.",
             ]
+            if lily:
+                lines[-1] = "Bring the plant or a photo. Educational triage aid, not a DVM diagnosis."
+            if feline_lily:
+                lines[-2:] = [
+                    "ER plan: decontamination, then 48-72 h of IV fluids.",
+                    "Do NOT make your cat vomit at home. No food, milk or meds.",
+                    "Bring the plant or vase. Educational triage aid, not a DVM diagnosis.",
+                ]
         return "\n".join(lines)
 
     def send_sms_care_card(self, args: dict) -> dict:
@@ -416,6 +468,7 @@ class ToolRunner:
             "at": self.clock(),
         }
         s.handoff = handoff
+        s.transfer_pending = False
         s.status = "handoff"
         return {"ok": True, **handoff}
 
@@ -432,13 +485,24 @@ def build_whisper(case: dict | None, language: str = "en-US", reason: str | None
     breed = f", {case['breed']}" if case.get("breed") else ""
     minutes = case.get("minutesSinceIngestion")
     when = f"about {minutes:.0f} minutes ago" if minutes is not None else "time unknown"
+    weight = "weight not reported" if case.get("weightKg") is None else f"{case['weightKg']} kilograms"
     parts = [
         f"Pawline E R briefing. Case {case['caseId'].replace('-', ' ')}, revision {case['revision']}, {case['tier'].replace('_', ' ')}.",
-        f"{pet}{breed}, {case['species']}, {case['weightKg']} kilograms.",
-        f"{case['toxinName']}, {case['amount']}, {case['totalMg']:.0f} milligrams {case['compound']}, "
-        f"{case['doseMgKg']} milligrams per kilogram, ingested {when}.",
-        f"Signs: {case['symptoms']}.",
+        f"{pet}{breed}, {case['species']}, {weight}.",
     ]
+    if case.get("doseMgKg") is None:
+        lily = case.get("toxin") == "lilies"
+        name = case["toxinName"][0].upper() + case["toxinName"][1:]
+        label, clock = (f"{name} exposure", "first contact") if lily else (name, "ingested")
+        parts.append(f"{label}: {case['amount']}, dose independent, {clock} {when}.")
+    else:
+        parts.append(
+            f"{case['toxinName']}, {case['amount']}, {case['totalMg']:.0f} milligrams {case['compound']}, "
+            f"{case['doseMgKg']} milligrams per kilogram, ingested {when}."
+        )
+    parts.append(f"Signs: {case['symptoms']}.")
+    if case.get("toxin") == "lilies" and case["species"] == "cat":
+        parts.append("Plan: decontamination, then I V fluid diuresis for 48 to 72 hours with daily renal values.")
     if case.get("allergies"):
         parts.append(f"Allergy: {case['allergies']}.")
     if case.get("chronic"):
@@ -460,5 +524,5 @@ def tool_schemas_openai() -> list[dict]:
 
 def compact(result: dict) -> str:
     """Trim bulky fields before handing a tool result back to an LLM."""
-    slim = {k: v for k, v in result.items() if k not in {"bands", "disclaimer", "formula"}}
+    slim = {k: v for k, v in result.items() if k not in {"bands", "disclaimer", "formula", "checklist", "sources"}}
     return json.dumps(slim, default=str)[:3000]
