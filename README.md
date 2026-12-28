@@ -81,7 +81,7 @@ Five wrong PINs lock entry for 60 s (per caller number on real calls). Unverifie
 
 ```bash
 .venv/bin/pytest -v                                        # 69 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 45 Vitest tests
+cd web && npm run typecheck && npm test && npm run build   # 61 Vitest tests
 .venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome idle + Rev 2 captures
 ```
 
