@@ -32,7 +32,7 @@ Callers can switch between English and Spanish mid-call.
   triage chart with revision diff, SMS and whisper cards, a bilingual transcript with struck-through rolled-back speech,
   and a protocol inspector showing every relay frame.
 - **Tests:** 69 pytest tests (dose maths, TwiML, HMAC, PIN lockout, barge-in, handoff, Spanish switch, full call flow)
-  and 45 Vitest tests (DTMF, speech slicing, meter projection, diff parsing, CSS hygiene).
+  and 61 Vitest tests (DTMF, speech slicing, meter projection, diff parsing, CSS hygiene).
 
 ## Challenges
 
@@ -58,5 +58,5 @@ reference values and must be reviewed by a licensed veterinarian before clinical
 ## Links
 
 - Demo video: *(YouTube link)*
-- Repository: *(link)*
+- Repository: https://github.com/Keyrook-Labs/pawline
 - Screenshot: `docs/screenshot-console.png`
