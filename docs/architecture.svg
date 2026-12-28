@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 560" font-family="DM Sans, IBM Plex Sans, system-ui, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#172026"/>
+    </marker>
+    <marker id="t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#0E6B5E"/>
+    </marker>
+    <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#C0312B"/>
+    </marker>
+  </defs>
+  <rect width="1040" height="560" fill="#F7F5F0"/>
+  <text x="28" y="40" font-size="18" font-weight="700" letter-spacing="3" fill="#172026">PAWLINE · ARCHITECTURE</text>
+  <text x="28" y="60" font-size="12" fill="#7B8489">Twilio ConversationRelay voice agent · deterministic toxicology · audited tools · warm ER-DVM handoff</text>
+
+  <!-- callers -->
+  <g font-size="12" fill="#172026">
+    <rect x="28" y="96" width="190" height="62" rx="6" fill="#fff" stroke="#DDD8CD"/>
+    <text x="42" y="120" font-weight="700">Pet owner · PSTN</text>
+    <text x="42" y="140" fill="#4A555C">+1 number → /twiml/voice</text>
+    <rect x="28" y="172" width="190" height="62" rx="6" fill="#fff" stroke="#DDD8CD"/>
+    <text x="42" y="196" font-weight="700">Browser · WebRTC</text>
+    <text x="42" y="216" fill="#4A555C">Voice JS SDK · /api/twilio/token</text>
+    <rect x="28" y="248" width="190" height="62" rx="6" fill="#fff" stroke="#DDD8CD"/>
+    <text x="42" y="272" font-weight="700">Browser line simulator</text>
+    <text x="42" y="292" fill="#4A555C">same relay protocol · ?sim=1</text>
+  </g>
+
+  <!-- twilio -->
+  <rect x="268" y="96" width="210" height="214" rx="6" fill="#fff" stroke="#172026"/>
+  <text x="284" y="120" font-size="13" font-weight="700" fill="#172026">Twilio</text>
+  <g font-size="11.5" fill="#4A555C">
+    <text x="284" y="144">&lt;Connect action=/twiml/handoff&gt;</text>
+    <text x="284" y="162">&lt;ConversationRelay</text>
+    <text x="296" y="178">interruptible="true"</text>
+    <text x="296" y="194">reportInputDuringAgentSpeech="any"</text>
+    <text x="296" y="210">dtmfDetection="true"&gt;</text>
+    <text x="284" y="228">&lt;Language en-US Neural2-F/&gt;</text>
+    <text x="284" y="244">&lt;Language es-US Neural2-A/&gt;</text>
+    <text x="284" y="266">Google STT + Neural2 TTS</text>
+    <text x="284" y="284">HMAC-SHA1 X-Twilio-Signature</text>
+  </g>
+
+  <!-- server -->
+  <rect x="528" y="84" width="484" height="300" rx="6" fill="#fff" stroke="#0E6B5E" stroke-width="1.5"/>
+  <text x="544" y="108" font-size="13" font-weight="700" fill="#0E6B5E">FastAPI · uvicorn --workers 1</text>
+  <g font-size="11.5" fill="#172026">
+    <rect x="544" y="122" width="216" height="88" rx="4" fill="#F7F5F0" stroke="#DDD8CD"/>
+    <text x="556" y="142" font-weight="700">WS /ws/relay</text>
+    <text x="556" y="160" fill="#4A555C">setup · prompt · dtmf · interrupt</text>
+    <text x="556" y="176" fill="#4A555C">→ text · language · end(handoffData)</text>
+    <text x="556" y="194" fill="#4A555C">utteranceUntilInterrupt rollback</text>
+    <rect x="776" y="122" width="220" height="88" rx="4" fill="#F7F5F0" stroke="#DDD8CD"/>
+    <text x="788" y="142" font-weight="700">Engine (server/llm.py)</text>
+    <text x="788" y="160" fill="#4A555C">mock · deterministic slot filling</text>
+    <text x="788" y="176" fill="#4A555C">anthropic claude-haiku-4-5</text>
+    <text x="788" y="194" fill="#4A555C">openai gpt-4.1-mini · fallback</text>
+    <rect x="544" y="224" width="452" height="76" rx="4" fill="#F7F5F0" stroke="#DDD8CD"/>
+    <text x="556" y="244" font-weight="700">6 audited tools (server/tools.py)</text>
+    <text x="556" y="262" fill="#4A555C">lookup_pet_record · calculate_toxin_risk · find_nearest_er_clinics</text>
+    <text x="556" y="278" fill="#4A555C">create_or_update_triage_case · send_sms_care_card · escalate_er_vet_handoff</text>
+    <text x="556" y="294" fill="#7B8489">every call timed + persisted (args, result, latency)</text>
+    <rect x="544" y="312" width="216" height="58" rx="4" fill="#F7F5F0" stroke="#DDD8CD"/>
+    <text x="556" y="332" font-weight="700">toxicology.py</text>
+    <text x="556" y="350" fill="#4A555C">8 toxins · dog/cat · mg/kg tiers</text>
+    <text x="556" y="364" fill="#4A555C">emesis contraindications</text>
+    <rect x="776" y="312" width="220" height="58" rx="4" fill="#F7F5F0" stroke="#DDD8CD"/>
+    <text x="788" y="332" font-weight="700">SQLite WAL</text>
+    <text x="788" y="350" fill="#4A555C">pets · clinics · cases · revisions</text>
+    <text x="788" y="364" fill="#4A555C">tool_calls · sms_log · pin_attempts</text>
+  </g>
+
+  <!-- console -->
+  <rect x="528" y="420" width="484" height="112" rx="6" fill="#fff" stroke="#DDD8CD"/>
+  <text x="544" y="444" font-size="13" font-weight="700" fill="#172026">Triage console (React 19 · Vite)</text>
+  <g font-size="11.5" fill="#4A555C">
+    <text x="544" y="466">WS /ws/console/{session} · live operator feed (CONSOLE_API_KEY via auth.&lt;key&gt; subprotocol)</text>
+    <text x="544" y="484">ToxinMeter SVG · ER bay map · triage chart + Rev diff · SMS card · whisper card</text>
+    <text x="544" y="502">bilingual transcript with rolled-back strikethrough · tool feed · protocol inspector</text>
+    <text x="544" y="520">OS speech synthesis muted by default; real calls use Google Neural2</text>
+  </g>
+
+  <!-- ER -->
+  <rect x="28" y="420" width="450" height="112" rx="6" fill="#fff" stroke="#C0312B"/>
+  <text x="44" y="444" font-size="13" font-weight="700" fill="#C0312B">Warm handoff to on-call ER DVM</text>
+  <g font-size="11.5" fill="#4A555C">
+    <text x="44" y="466">1. relay sends {type:"end", handoffData} on CRITICAL_ER / seizures / lily-in-cat</text>
+    <text x="44" y="484">2. Twilio POSTs /twiml/handoff → &lt;Dial&gt;&lt;Number url=/twiml/whisper&gt;</text>
+    <text x="44" y="502">3. vet hears private briefing: case, mg/kg, allergies, bay</text>
+    <text x="44" y="520">4. owner is bridged; SMS care card already on their phone</text>
+  </g>
+
+  <!-- arrows -->
+  <path d="M218 127 H268" stroke="#172026" marker-end="url(#a)"/>
+  <path d="M218 203 H268" stroke="#172026" marker-end="url(#a)"/>
+  <path d="M218 279 C380 340, 450 350, 544 166" stroke="#0E6B5E" stroke-dasharray="4 3" fill="none" marker-end="url(#t)"/>
+  <path d="M478 166 H544" stroke="#172026" marker-end="url(#a)" marker-start="url(#a)"/>
+  <path d="M760 166 H776" stroke="#172026" marker-end="url(#a)"/>
+  <path d="M886 210 V224" stroke="#172026" marker-end="url(#a)"/>
+  <path d="M652 300 V312" stroke="#172026" marker-end="url(#a)"/>
+  <path d="M886 300 V312" stroke="#172026" marker-end="url(#a)"/>
+  <path d="M770 384 V420" stroke="#0E6B5E" marker-end="url(#t)"/>
+  <path d="M372 310 V420" stroke="#C0312B" marker-end="url(#c)"/>
+</svg>

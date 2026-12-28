@@ -1,0 +1,92 @@
+import type { Band, Clinic, Tier } from "./types";
+
+export const DEFAULT_BANDS: Band[] = [
+  { label: "SAFE", start: 0, tier: "SAFE_MONITOR" },
+  { label: "MILD GI", start: 20, tier: "VET_CALLBACK" },
+  { label: "CARDIAC", start: 40, tier: "URGENT_ER" },
+  { label: "SEIZURE / CRITICAL", start: 60, tier: "CRITICAL_ER" },
+];
+
+export interface ProjectedBand extends Band {
+  end: number;
+  x: number;
+  width: number;
+}
+
+function niceCeil(v: number): number {
+  if (v <= 0) return 1;
+  const mag = 10 ** Math.floor(Math.log10(v));
+  for (const step of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) {
+    if (step * mag >= v) return step * mag;
+  }
+  return 10 * mag;
+}
+
+/** Scale end: 1.5× the highest threshold, stretched so an off-chart dose stays visible. */
+export function scaleMaxFor(bands: Band[], ...doses: (number | null | undefined)[]): number {
+  const top = Math.max(0, ...bands.map((b) => b.start));
+  const base = top > 0 ? top * 1.5 : 1;
+  const peak = Math.max(0, ...doses.filter((d): d is number => typeof d === "number" && Number.isFinite(d)));
+  return peak * 1.08 > base ? niceCeil(peak * 1.08) : base;
+}
+
+export function valueToX(value: number, max: number, x0: number, x1: number): number {
+  if (!(max > 0)) return x0;
+  const t = Math.min(1, Math.max(0, value / max));
+  return Math.round((x0 + t * (x1 - x0)) * 100) / 100;
+}
+
+export function projectBands(bands: Band[], max: number, x0: number, x1: number): ProjectedBand[] {
+  const sorted = [...bands].sort((a, b) => a.start - b.start);
+  return sorted.map((b, i) => {
+    const end = i + 1 < sorted.length ? sorted[i + 1].start : max;
+    const x = valueToX(b.start, max, x0, x1);
+    const xe = valueToX(end, max, x0, x1);
+    return { ...b, end, x, width: Math.max(0, Math.round((xe - x) * 100) / 100) };
+  });
+}
+
+export function bandAt(bands: Band[], value: number): Band {
+  const sorted = [...bands].sort((a, b) => a.start - b.start);
+  let hit = sorted[0];
+  for (const b of sorted) if (value >= b.start) hit = b;
+  return hit;
+}
+
+export function ticksFor(bands: Band[], max: number): number[] {
+  const set = new Set<number>([0, ...bands.map((b) => b.start), Math.round(max * 10) / 10]);
+  return [...set].filter((t) => t <= max).sort((a, b) => a - b);
+}
+
+export const TIER_TONE: Record<Tier, "safe" | "caution" | "urgent" | "critical"> = {
+  SAFE_MONITOR: "safe",
+  VET_CALLBACK: "caution",
+  URGENT_ER: "urgent",
+  CRITICAL_ER: "critical",
+};
+
+export const TIER_LABEL: Record<Tier, string> = {
+  SAFE_MONITOR: "SAFE · MONITOR",
+  VET_CALLBACK: "VET CALLBACK",
+  URGENT_ER: "URGENT · ER",
+  CRITICAL_ER: "CRITICAL · ER",
+};
+
+/** Clinic names are always rendered in full; wrapping is allowed, truncation is not. */
+export function clinicLabel(c: Pick<Clinic, "name">): string {
+  return c.name.trim();
+}
+
+export function clinicMeta(c: Clinic): string {
+  const caps = [c.oxygen ? "O₂" : null, c.dialysis ? "Dialysis" : null].filter(Boolean).join(" · ");
+  return `${c.distance_mi.toFixed(1)} mi · ${c.wait_min} min wait${caps ? ` · ${caps}` : ""}`;
+}
+
+/** Map clinic coordinates (0..1) into the mini-map viewBox, keeping pins inside the frame. */
+export function projectClinic(c: Pick<Clinic, "map_x" | "map_y">, w: number, h: number, pad = 10): { x: number; y: number } {
+  const clamp = (v: number) => Math.min(1, Math.max(0, v));
+  return {
+    x: Math.round(pad + clamp(c.map_x) * (w - pad * 2)),
+    y: Math.round(pad + clamp(c.map_y) * (h - pad * 2)),
+  };
+}

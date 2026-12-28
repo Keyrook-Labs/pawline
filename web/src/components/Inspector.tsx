@@ -1,0 +1,118 @@
+import { useState } from "react";
+import type { Frame } from "../lib/types";
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  frames: Frame[];
+  sessionId: string | null;
+  consoleKey: string;
+  onConsoleKey: (k: string) => void;
+  onReset: () => void;
+  health: Record<string, unknown> | null;
+}
+
+export function frameSummary(f: Frame): string {
+  const d = f.data;
+  switch (d.type) {
+    case "text":
+      return `${d.last ? "last " : ""}"${String(d.token ?? "").slice(0, 60)}"`;
+    case "prompt":
+      return `"${String(d.voicePrompt ?? "").slice(0, 60)}"`;
+    case "dtmf":
+      return `digit ${String(d.digit)}`;
+    case "interrupt":
+      return `@${d.durationUntilInterruptMs}ms "${String(d.utteranceUntilInterrupt ?? "").slice(-40)}"`;
+    case "language":
+      return `tts=${d.ttsLanguage} stt=${d.transcriptionLanguage}`;
+    case "end":
+      return d.handoffData ? "handoffData → /twiml/handoff" : "hangup";
+    case "setup":
+      return `callSid=${String(d.callSid ?? "").slice(0, 18)}`;
+    default:
+      return "";
+  }
+}
+
+export function Inspector(p: Props) {
+  const [to, setTo] = useState("");
+  const [dialMsg, setDialMsg] = useState<string | null>(null);
+  const dial = async () => {
+    setDialMsg("Dialing…");
+    try {
+      const r = await fetch("/api/call/outbound", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(p.consoleKey ? { "X-Console-Api-Key": p.consoleKey } : {}) },
+        body: JSON.stringify({ to }),
+      });
+      const body = await r.json().catch(() => ({}));
+      setDialMsg(r.ok ? `Queued ${body.callSid}` : `${r.status}: ${body.detail ?? "failed"}`);
+    } catch (e) {
+      setDialMsg(String(e));
+    }
+  };
+  if (!p.open) return null;
+  const tw = (p.health?.twilio ?? {}) as Record<string, boolean>;
+  return (
+    <aside className="drawer" aria-label="Protocol inspector">
+      <header className="card-head">
+        <h2>Protocol Inspector</h2>
+        <span className="card-sub mono">{p.sessionId ?? "no session"}</span>
+        <button className="btn btn-quiet" onClick={p.onClose}>
+          Close
+        </button>
+      </header>
+      <div className="drawer-section">
+        <div className="k">ConversationRelay frames</div>
+        <ol className="frames mono">
+          {p.frames.length === 0 && <li className="muted">No frames yet.</li>}
+          {[...p.frames].reverse().map((f, i) => (
+            <li key={`${f.at}-${i}`} className={`frame frame-${f.dir}`}>
+              <span className="frame-dir">{f.dir === "in" ? "TWILIO →" : "→ TWILIO"}</span>
+              <span className="frame-type">{String(f.data.type)}</span>
+              <span className="frame-sum">{frameSummary(f)}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div className="drawer-section">
+        <label className="k" htmlFor="ckey">
+          Operator console key
+        </label>
+        <input
+          id="ckey"
+          type="password"
+          value={p.consoleKey}
+          onChange={(e) => p.onConsoleKey(e.target.value)}
+          placeholder="CONSOLE_API_KEY (live feed + outbound)"
+          autoComplete="off"
+        />
+      </div>
+      <div className="drawer-section">
+        <label className="k" htmlFor="dial">
+          Outbound PSTN call
+        </label>
+        <div className="row">
+          <input id="dial" value={to} onChange={(e) => setTo(e.target.value)} placeholder="+12065550123" inputMode="tel" />
+          <button className="btn" onClick={dial} disabled={!/^\+[1-9]\d{7,14}$/.test(to)}>
+            Call
+          </button>
+        </div>
+        {dialMsg && <p className="notice mono">{dialMsg}</p>}
+      </div>
+      <div className="drawer-section">
+        <div className="k">Deployment</div>
+        <ul className="caps mono">
+          <li>LLM · {String(p.health?.llm ?? "?")}</li>
+          <li>Signature validation · {tw.signatureValidation ? "on" : "off"}</li>
+          <li>Twilio SMS · {tw.sms ? "configured" : "preview only"}</li>
+          <li>Voice SDK · {tw.voiceSdk ? "configured" : "not configured"}</li>
+          <li>ER DVM line · {tw.erVetLine ? "configured" : "not configured"}</li>
+        </ul>
+        <button className="btn btn-quiet" onClick={p.onReset} disabled={!p.sessionId}>
+          Reset session
+        </button>
+      </div>
+    </aside>
+  );
+}

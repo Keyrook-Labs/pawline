@@ -1,0 +1,114 @@
+/**
+ * Browser line simulator. It speaks the exact Twilio ConversationRelay wire protocol
+ * (setup / prompt / dtmf / interrupt in; text / language / end out) against /ws/relay?sim=1,
+ * so the server code path is identical to a real PSTN or WebRTC call.
+ */
+import { consoleProtocols } from "./format";
+import { parseConsoleMessage } from "./snapshot";
+import type { Snapshot } from "./types";
+
+export interface RelayHandlers {
+  onText: (token: string, last: boolean, lang: string) => void;
+  onLanguage: (code: string) => void;
+  onEnd: (handoffData: Record<string, unknown> | null) => void;
+  onClose: () => void;
+}
+
+export class SimRelay {
+  private ws: WebSocket | null = null;
+
+  constructor(
+    private readonly base: string,
+    readonly sessionId: string,
+    private readonly handlers: RelayHandlers,
+  ) {}
+
+  connect(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${this.base}/ws/relay?sim=1`);
+      this.ws = ws;
+      ws.onopen = () => {
+        this.send({
+          type: "setup",
+          sessionId: "VX" + this.sessionId.slice(4, 36),
+          callSid: this.sessionId,
+          from: "browser-sim",
+          to: "pawline",
+          direction: "inbound",
+          customParameters: { mode: "sim" },
+        });
+        resolve();
+      };
+      ws.onerror = () => reject(new Error("relay connection failed"));
+      ws.onclose = () => this.handlers.onClose();
+      ws.onmessage = (ev) => {
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(String(ev.data));
+        } catch {
+          return;
+        }
+        if (msg.type === "text") this.handlers.onText(String(msg.token ?? ""), msg.last === true, String(msg.lang ?? "en-US"));
+        else if (msg.type === "language") this.handlers.onLanguage(String(msg.ttsLanguage ?? "en-US"));
+        else if (msg.type === "end") {
+          let data: Record<string, unknown> | null = null;
+          if (typeof msg.handoffData === "string") {
+            try {
+              data = JSON.parse(msg.handoffData);
+            } catch {
+              data = null;
+            }
+          }
+          this.handlers.onEnd(data);
+        }
+      };
+    });
+  }
+
+  get open(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  send(frame: Record<string, unknown>): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
+  }
+
+  prompt(text: string, lang: string): void {
+    this.send({ type: "prompt", voicePrompt: text, lang, last: true });
+  }
+
+  dtmf(digit: string): void {
+    this.send({ type: "dtmf", digit });
+  }
+
+  interrupt(utteranceUntilInterrupt: string, durationUntilInterruptMs: number): void {
+    this.send({ type: "interrupt", utteranceUntilInterrupt, durationUntilInterruptMs });
+  }
+
+  close(): void {
+    this.ws?.close();
+    this.ws = null;
+  }
+}
+
+export function openConsoleFeed(
+  base: string,
+  sessionId: string,
+  key: string | null,
+  onSnapshot: (s: Snapshot) => void,
+  onStatus: (status: "open" | "waiting" | "closed" | "denied") => void,
+): WebSocket {
+  const ws = new WebSocket(`${base}/ws/console/${encodeURIComponent(sessionId)}`, consoleProtocols(key));
+  let opened = false;
+  ws.onopen = () => {
+    opened = true;
+    onStatus("open");
+  };
+  ws.onclose = (ev) => onStatus(!opened || ev.code === 1008 ? "denied" : "closed");
+  ws.onmessage = (ev) => {
+    const parsed = parseConsoleMessage(String(ev.data));
+    if (parsed === "waiting") onStatus("waiting");
+    else if (parsed) onSnapshot(parsed);
+  };
+  return ws;
+}

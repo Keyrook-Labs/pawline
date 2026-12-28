@@ -1,0 +1,12 @@
+.venv
+.git
+**/node_modules
+web/dist
+data
+*.db
+*.db-*
+.pytest_cache
+**/__pycache__
+.env
+.tmp-capture
+docs/*.png

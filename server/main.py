@@ -1,0 +1,435 @@
+"""Pawline FastAPI app: TwiML, ConversationRelay WebSocket, operator console and REST API."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+import re
+import secrets
+import time
+from collections import OrderedDict
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Callable
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from . import __version__
+from .config import Settings, load_settings
+from .db import Database
+from .llm import AgentTurn, BaseEngine, make_engine
+from .security import SlidingWindowLimiter, same_origin, validate_twilio_signature
+from .session import CallSession
+from .tools import ToolRunner, build_whisper
+from .twiml import handoff_twiml, voice_twiml, whisper_twiml
+
+log = logging.getLogger("pawline")
+E164 = re.compile(r"^\+[1-9]\d{7,14}$")
+SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+MAX_SESSIONS = 200
+
+
+class SessionRegistry:
+    def __init__(self) -> None:
+        self._items: OrderedDict[str, CallSession] = OrderedDict()
+        self.latest_id: str | None = None
+
+    def create(self, session: CallSession) -> CallSession:
+        self._items.pop(session.session_id, None)
+        self._items[session.session_id] = session
+        while len(self._items) > MAX_SESSIONS:
+            self._items.popitem(last=False)
+        self.latest_id = session.session_id
+        return session
+
+    def get(self, sid: str) -> CallSession | None:
+        return self._items.get(sid)
+
+    def latest(self) -> CallSession | None:
+        return self._items.get(self.latest_id) if self.latest_id else None
+
+    def remove(self, sid: str) -> bool:
+        return self._items.pop(sid, None) is not None
+
+
+class ConsoleHub:
+    """Fan-out of session snapshots to console WebSockets (per session + the `live` operator feed)."""
+
+    def __init__(self, clock: Callable[[], float]):
+        self.subs: dict[str, set[WebSocket]] = {}
+        self.clock = clock
+
+    def add(self, key: str, ws: WebSocket) -> None:
+        self.subs.setdefault(key, set()).add(ws)
+
+    def discard(self, key: str, ws: WebSocket) -> None:
+        self.subs.get(key, set()).discard(ws)
+
+    async def publish(self, session: CallSession) -> None:
+        targets = list(self.subs.get(session.session_id, set())) + list(self.subs.get("live", set()))
+        if not targets:
+            return
+        payload = json.dumps({"type": "snapshot", "session": session.snapshot(self.clock())}, default=str)
+        for ws in targets:
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                self.discard(session.session_id, ws)
+                self.discard("live", ws)
+
+
+def create_app(settings: Settings | None = None, clock: Callable[[], float] = time.time,
+               sms_sender: Callable[[str, str], str] | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    db = Database(settings.db_path)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        db.close()
+
+    app = FastAPI(title="Pawline", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json",
+                  lifespan=lifespan)
+    engine: BaseEngine = make_engine(settings, clock)
+    registry = SessionRegistry()
+    hub = ConsoleHub(clock)
+    limiter = SlidingWindowLimiter(settings.token_rate_limit_per_hour, 3600, clock)
+    app.state.settings, app.state.db, app.state.engine = settings, db, engine
+    app.state.registry, app.state.hub, app.state.limiter = registry, hub, limiter
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        return resp
+
+    # ------------------------------------------------------------- helpers
+    def bases(headers, scheme: str) -> tuple[str, str]:
+        if settings.public_base_url:
+            http = settings.public_base_url
+        else:
+            proto = scheme.replace("wss", "https").replace("ws", "http")
+            host = headers.get("host", "localhost")
+            if settings.trust_proxy:
+                proto = headers.get("x-forwarded-proto", proto).split(",")[0].strip()
+                host = headers.get("x-forwarded-host", host).split(",")[0].strip()
+            http = f"{proto}://{host}"
+        ws = "wss://" + http.split("://", 1)[1] if http.startswith("https") else "ws://" + http.split("://", 1)[1]
+        return http, ws
+
+    async def require_twilio(request: Request) -> dict[str, str]:
+        form = await request.form()
+        params = {k: str(v) for k, v in form.items()}
+        if settings.validate_signature:
+            http, _ = bases(request.headers, request.url.scheme)
+            url = http + request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            if not validate_twilio_signature(
+                settings.twilio_auth_token, url, params, request.headers.get("x-twilio-signature")
+            ):
+                raise HTTPException(status_code=403, detail="invalid Twilio signature")
+        return params
+
+    def client_ip(request: Request) -> str:
+        if settings.trust_proxy:
+            fwd = request.headers.get("x-forwarded-for")
+            if fwd:
+                return fwd.split(",")[0].strip()
+        return request.client.host if request.client else "unknown"
+
+    def console_key_ok(provided: str | None) -> bool:
+        if not settings.console_api_key:
+            return True
+        return bool(provided) and hmac.compare_digest(provided, settings.console_api_key)
+
+    def needs_key(session_id: str) -> bool:
+        # Simulator session ids are 128-bit random capabilities; everything else (real calls,
+        # the `live` feed) requires the operator key when one is configured.
+        return bool(settings.console_api_key) and not session_id.startswith("SIM-")
+
+    def xml(body: str) -> Response:
+        return Response(content=body, media_type="application/xml")
+
+    async def send(ws: WebSocket, session: CallSession, frame: dict) -> None:
+        session.log_frame("out", frame)
+        await ws.send_text(json.dumps(frame))
+
+    async def speak(ws: WebSocket, session: CallSession, text: str) -> None:
+        session.add_agent(text)
+        sentences = [s for s in SENTENCE_SPLIT.split(text.strip()) if s]
+        for i, sentence in enumerate(sentences):
+            last = i == len(sentences) - 1
+            await send(ws, session, {"type": "text", "token": sentence + ("" if last else " "), "last": last,
+                                     "lang": session.language})
+
+    async def apply_turn(ws: WebSocket, session: CallSession, turn: AgentTurn) -> None:
+        pending: list[str] = []
+        for action in turn.actions + [{"type": "_flush"}]:
+            if action["type"] == "say":
+                pending.append(action["text"])
+                continue
+            if pending:
+                await speak(ws, session, " ".join(pending))
+                pending = []
+            if action["type"] == "language":
+                code = action["code"]
+                session.add_system(f"Language switched to {code}")
+                await send(ws, session, {"type": "language", "ttsLanguage": code, "transcriptionLanguage": code})
+            elif action["type"] == "end":
+                data = action.get("handoffData")
+                frame: dict = {"type": "end"}
+                if data:
+                    frame["handoffData"] = json.dumps(data)
+                    session.status = "handoff"
+                    session.add_system("ConversationRelay end → <Connect action=/twiml/handoff> → ER DVM whisper")
+                else:
+                    session.status = "ended"
+                await send(ws, session, frame)
+            await hub.publish(session)
+
+    def runner(session: CallSession) -> ToolRunner:
+        return ToolRunner(session, db, settings, clock=clock, sms_sender=sms_sender)
+
+    # ------------------------------------------------------------- TwiML
+    @app.post("/twiml/voice")
+    async def twiml_voice(request: Request) -> Response:
+        params = await require_twilio(request)
+        http, ws = bases(request.headers, request.url.scheme)
+        return xml(voice_twiml(settings, http, ws, params.get("From")))
+
+    @app.post("/twiml/handoff")
+    async def twiml_handoff(request: Request) -> Response:
+        params = await require_twilio(request)
+        http, _ = bases(request.headers, request.url.scheme)
+        handoff = None
+        raw = params.get("HandoffData")
+        if raw:
+            try:
+                handoff = json.loads(raw)
+            except json.JSONDecodeError:
+                handoff = None
+        case = None
+        if handoff and handoff.get("caseId"):
+            row = db.get_case(str(handoff["caseId"]))
+            case = row["data"] if row else None
+        sess = registry.get(str((handoff or {}).get("sessionId") or params.get("CallSid") or ""))
+        if sess is not None and handoff:
+            sess.add_system("Twilio requested /twiml/handoff; dialing on-call ER DVM with whisper")
+            await hub.publish(sess)
+        return xml(handoff_twiml(settings, http, handoff, case))
+
+    @app.api_route("/twiml/whisper", methods=["GET", "POST"])
+    async def twiml_whisper(request: Request) -> Response:
+        if request.method == "POST":
+            await require_twilio(request)
+        elif settings.validate_signature:
+            raise HTTPException(status_code=405, detail="POST only when signatures are enforced")
+        case_id = request.query_params.get("case", "")
+        row = db.get_case(case_id) if re.fullmatch(r"PAW-\d{1,8}", case_id) else None
+        case = row["data"] if row else None
+        script = build_whisper(case, (case or {}).get("language", "en-US"))
+        return xml(whisper_twiml(settings, script))
+
+    # ------------------------------------------------------------- relay
+    @app.websocket("/ws/relay")
+    async def ws_relay(ws: WebSocket) -> None:
+        sim = ws.query_params.get("sim") == "1"
+        if sim and not settings.allow_simulator:
+            await ws.close(code=1008)
+            return
+        if not sim and settings.validate_signature:
+            http, wsb = bases(ws.headers, ws.url.scheme)
+            url = wsb + ws.url.path + (f"?{ws.url.query}" if ws.url.query else "")
+            if not validate_twilio_signature(settings.twilio_auth_token, url, {}, ws.headers.get("x-twilio-signature")):
+                await ws.close(code=1008)
+                return
+        await ws.accept()
+        session: CallSession | None = None
+        try:
+            while True:
+                raw = await ws.receive_text()
+                try:
+                    msg = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                typ = msg.get("type")
+                if typ == "setup":
+                    sid = str(msg.get("callSid") or msg.get("sessionId") or secrets.token_hex(8))[:64]
+                    if sim and not sid.startswith("SIM-"):
+                        sid = "SIM-" + sid
+                    if not sim and sid.startswith("SIM-"):
+                        sid = "CA" + sid[4:]
+                    session = registry.create(CallSession(
+                        session_id=sid, mode="sim" if sim else "twilio", caller=msg.get("from"),
+                        called=msg.get("to"), started_at=clock(), llm=engine.name,
+                    ))
+                    session.log_frame("in", msg)
+                    await speak(ws, session, engine.greeting(session))
+                    await hub.publish(session)
+                    continue
+                if session is None:
+                    continue
+                session.log_frame("in", msg)
+                if typ == "prompt":
+                    text = str(msg.get("voicePrompt") or "").strip()[:1000]
+                    if not msg.get("last", True) or not text:
+                        continue
+                    session.add_caller(text, msg.get("lang"))
+                    await hub.publish(session)
+                    turn = await asyncio.to_thread(engine.handle_prompt, session, text, runner(session))
+                    await apply_turn(ws, session, turn)
+                elif typ == "dtmf":
+                    digit = str(msg.get("digit", ""))[:1]
+                    turn = await asyncio.to_thread(engine.on_dtmf, session, digit, runner(session))
+                    if turn is not None:
+                        session.add_caller("Keyed clinic PIN ••••", kind="dtmf")
+                        await apply_turn(ws, session, turn)
+                    else:
+                        await hub.publish(session)
+                elif typ == "interrupt":
+                    result = session.apply_interrupt(
+                        str(msg.get("utteranceUntilInterrupt") or ""), msg.get("durationUntilInterruptMs")
+                    )
+                    if result:
+                        session.add_system(f"Barge-in: rolled back {len(result['rolledBack'])} unread characters")
+                    await hub.publish(session)
+                elif typ == "error":
+                    session.add_system(f"Twilio error: {msg.get('description', 'unknown')}")
+                    await hub.publish(session)
+                else:
+                    await hub.publish(session)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if session is not None and session.status == "active":
+                session.status = "ended"
+                await hub.publish(session)
+
+    # ------------------------------------------------------------- console
+    @app.websocket("/ws/console/{session_id}")
+    async def ws_console(ws: WebSocket, session_id: str) -> None:
+        protocols = ws.scope.get("subprotocols") or []
+        key = ws.headers.get("x-console-api-key") or next(
+            (p[len("auth."):] for p in protocols if p.startswith("auth.")), None
+        )
+        if needs_key(session_id) and not console_key_ok(key):
+            await ws.close(code=1008)
+            return
+        chosen = "pawline.console" if "pawline.console" in protocols else None
+        await ws.accept(subprotocol=chosen)
+        hub.add(session_id, ws)
+        try:
+            current = registry.latest() if session_id == "live" else registry.get(session_id)
+            if current is not None:
+                await ws.send_text(json.dumps({"type": "snapshot", "session": current.snapshot(clock())}, default=str))
+            else:
+                await ws.send_text(json.dumps({"type": "waiting", "sessionId": session_id}))
+            while True:
+                await ws.receive_text()
+        except WebSocketDisconnect:
+            pass
+        finally:
+            hub.discard(session_id, ws)
+
+    # ------------------------------------------------------------- REST
+    @app.get("/api/health")
+    def health() -> dict:
+        db_ok = db.journal_mode() == "wal"
+        return {
+            "status": "ok" if db_ok else "degraded",
+            "version": __version__,
+            "llm": engine.name,
+            "db": "wal" if db_ok else "error",
+            "twilio": {
+                "signatureValidation": settings.validate_signature,
+                "sms": settings.sms_configured,
+                "voiceSdk": settings.voice_sdk_configured,
+                "outbound": settings.rest_configured and bool(settings.twilio_from_number),
+                "erVetLine": bool(settings.er_vet_number),
+            },
+            "consoleKeyRequired": bool(settings.console_api_key),
+            "voices": {"en-US": settings.voice_en, "es-US": settings.voice_es},
+        }
+
+    @app.get("/api/clinics")
+    def clinics() -> dict:
+        return {"clinics": db.clinics()}
+
+    @app.get("/api/twilio/token")
+    def twilio_token(request: Request) -> JSONResponse:
+        origin = request.headers.get("origin") or request.headers.get("referer")
+        if not same_origin(origin, request.headers.get("host"), settings.allowed_origins):
+            raise HTTPException(status_code=403, detail="cross-origin token request refused")
+        allowed, retry = limiter.allow(client_ip(request))
+        if not allowed:
+            return JSONResponse({"detail": "rate limit: 10 tokens per hour"}, status_code=429,
+                                headers={"Retry-After": str(retry)})
+        if not settings.voice_sdk_configured:
+            raise HTTPException(status_code=503, detail="Twilio Voice SDK not configured")
+        from twilio.jwt.access_token import AccessToken
+        from twilio.jwt.access_token.grants import VoiceGrant
+
+        identity = f"pawline-web-{secrets.token_hex(4)}"
+        token = AccessToken(settings.twilio_account_sid, settings.twilio_api_key, settings.twilio_api_secret,
+                            identity=identity, ttl=900)
+        token.add_grant(VoiceGrant(outgoing_application_sid=settings.twilio_twiml_app_sid, incoming_allow=False))
+        jwt = token.to_jwt()
+        return JSONResponse({"token": jwt if isinstance(jwt, str) else jwt.decode(), "identity": identity, "ttl": 900})
+
+    @app.post("/api/call/outbound")
+    async def outbound(request: Request) -> dict:
+        if settings.console_api_key and not console_key_ok(request.headers.get("x-console-api-key")):
+            raise HTTPException(status_code=401, detail="console API key required")
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(status_code=400, detail="JSON body required")
+        to = str((body or {}).get("to", "")).strip()
+        if not E164.match(to):
+            raise HTTPException(status_code=422, detail="'to' must be an E.164 number like +12065550123")
+        if not (settings.rest_configured and settings.twilio_from_number):
+            raise HTTPException(status_code=503, detail="Twilio REST credentials / TWILIO_FROM_NUMBER not configured")
+        http, _ = bases(request.headers, request.url.scheme)
+        from twilio.rest import Client
+
+        def _dial() -> str:
+            client = Client(settings.twilio_account_sid, settings.twilio_auth_token)
+            call = client.calls.create(to=to, from_=settings.twilio_from_number, url=f"{http}/twiml/voice")
+            return call.sid
+
+        sid = await asyncio.to_thread(_dial)
+        return {"ok": True, "callSid": sid}
+
+    @app.get("/api/sessions/{session_id}")
+    def get_session(session_id: str, request: Request) -> dict:
+        if needs_key(session_id) and not console_key_ok(request.headers.get("x-console-api-key")):
+            raise HTTPException(status_code=401, detail="console API key required")
+        s = registry.latest() if session_id == "live" else registry.get(session_id)
+        if s is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        return s.snapshot(clock())
+
+    @app.post("/api/sessions/{session_id}/reset")
+    def reset_session(session_id: str, request: Request) -> dict:
+        if needs_key(session_id) and not console_key_ok(request.headers.get("x-console-api-key")):
+            raise HTTPException(status_code=401, detail="console API key required")
+        s = registry.get(session_id)
+        if s is not None:
+            db.set_pin_state(s.pin_key, 0, 0.0)
+        return {"ok": True, "removed": registry.remove(session_id)}
+
+    static = Path(settings.static_dir)
+    if static.is_dir() and (static / "index.html").exists():
+        app.mount("/", StaticFiles(directory=str(static), html=True), name="web")
+
+    return app
+
+
+app = create_app()
