@@ -102,7 +102,7 @@ export const SBAR_FOOTER = "Educational triage aid. Not a diagnosis; a licensed 
  */
 export const THRESHOLD_SOURCE: Record<string, string> = {
   theobromine: "Thresholds: Merck Veterinary Manual, chocolate toxicosis.",
-  xylitol: "Conservative triage cut-offs; Merck Veterinary Manual cites >100 mg/kg (hypoglycemia) and >500 mg/kg (liver).",
+  xylitol: "Thresholds: Merck Veterinary Manual, xylitol toxicosis (dogs: >100 mg/kg hypoglycemia, >500 mg/kg liver failure).",
   ibuprofen: "Conservative triage cut-offs; Merck Veterinary Manual figures for dogs are higher (GI 100–125, renal 175–300, CNS >400 mg/kg).",
   acetaminophen: "Conservative triage cut-offs; Merck Veterinary Manual: dogs show signs above 100 mg/kg, cats usually 40–50 (some at 10).",
 };

@@ -186,7 +186,8 @@ describe("SBAR · safety flags and edge cases", () => {
 
   it("only credits Merck with the cut-offs that match it", () => {
     expect(THRESHOLD_SOURCE.theobromine).toBe("Thresholds: Merck Veterinary Manual, chocolate toxicosis.");
-    for (const compound of ["xylitol", "ibuprofen", "acetaminophen"]) {
+    expect(THRESHOLD_SOURCE.xylitol).toMatch(/^Thresholds: Merck Veterinary Manual, xylitol toxicosis/);
+    for (const compound of ["ibuprofen", "acetaminophen"]) {
       expect(citation({ ...REV1_ASSESSMENT, compound, note: undefined })).toMatch(/^Conservative triage cut-offs; Merck/);
     }
     expect(citation({ ...REV1_ASSESSMENT, compound: "tartaric acid (suspected)", note: undefined })).not.toContain("Merck");

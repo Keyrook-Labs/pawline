@@ -56,7 +56,9 @@ class Slots:
     minutes_ago: float | None = None
     reported_at: float | None = None
     symptoms: set[str] = field(default_factory=set)
-    parts: list[str] = field(default_factory=list)  # lily exposure routes: petal, pollen, vase water...
+    parts: list[str] = field(default_factory=list)  # plant exposure routes: petal, pollen, vase water...
+    plants: list[str] = field(default_factory=list)  # every "lily" still standing after corrections
+    other_toxin: str | None = None  # the non-plant exposure; ``toxin`` is whichever of these is scored
 
     def minutes_since(self, now: float) -> float | None:
         if self.minutes_ago is None or self.reported_at is None:
@@ -97,6 +99,7 @@ class CallSession:
     transcript: list[dict] = field(default_factory=list)
     tools: list[dict] = field(default_factory=list)
     frames: list[dict] = field(default_factory=list)
+    frames_seen: int = 0  # includes frames trimmed from the rolling log
     history: list[dict] = field(default_factory=list)  # LLM-facing chat history
     _seq: int = 0
 
@@ -161,6 +164,7 @@ class CallSession:
 
     def log_frame(self, direction: str, data: dict) -> None:
         self.frames.append({"dir": direction, "at": time.time(), "data": data})
+        self.frames_seen += 1
         if len(self.frames) > MAX_FRAMES:
             del self.frames[: len(self.frames) - MAX_FRAMES]
 

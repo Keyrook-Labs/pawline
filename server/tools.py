@@ -22,7 +22,7 @@ PIN_MAX_FAILURES = 5
 PIN_LOCKOUT_SECONDS = 60
 
 DIFF_FIELDS = ["doseMgKg", "tier", "erBayPriority", "erBayCode", "toxinName", "amount", "totalMg", "symptoms", "erClinicName",
-               "minutesReported", "petName", "weightKg"]
+               "minutesReported", "petName", "weightKg", "alsoReported"]
 
 TOOL_SCHEMAS: list[dict] = [
     {
@@ -38,17 +38,18 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "calculate_toxin_risk",
         "description": "Deterministic mg/kg dose maths and triage tier for a pet toxin exposure. Always call this "
-        "before giving any dose-related advice. Species/weight default to the verified pet.",
+        "before giving any dose-related advice. Species/weight default to the verified pet. 'lilies' means true lilies "
+        "only (Lilium, daylily); peace, calla and Peruvian lilies and lily of the valley have their own keys.",
         "parameters": {
             "type": "object",
             "properties": {
                 "toxin": {"type": "string", "enum": sorted(tx.TOXINS)},
                 "amount": {"type": "number", "description": "Quantity in the given unit, e.g. 0.5 for half a bar. "
-                           "Use 0 for a lily exposure with nothing to count (pollen, vase water)."},
+                           "Use 0 for a plant exposure with nothing to count (pollen, vase water)."},
                 "exposure_parts": {"type": "array", "items": {"type": "string",
                                    "enum": ["petal", "leaf", "flower", "pollen", "vase water"]},
-                                   "description": "True lilies only: every route the pet had."},
-                "unit": {"type": "string", "description": "bar, oz, g, square, piece, tablet, extra_strength, grape, raisin, handful, leaf, flower, petal, pollen, mg"},
+                                   "description": "Plants only: every route the pet had."},
+                "unit": {"type": "string", "description": "bar, oz, g, square, piece, tsp, tablet, extra_strength, grape, raisin, handful, leaf, flower, petal, pollen, mg"},
                 "species": {"type": "string", "enum": ["dog", "cat"]},
                 "weight_kg": {"type": "number"},
                 "weight_lb": {"type": "number"},
@@ -87,7 +88,7 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "escalate_er_vet_handoff",
         "description": "Warm-transfer the caller to the on-call ER veterinarian with a private whisper briefing. "
-        "Use for CRITICAL_ER, seizures, collapse, tremors/shaking or any lily exposure in a cat.",
+        "Use for CRITICAL_ER, seizures, collapse, tremors/shaking or any true-lily exposure in a cat.",
         "parameters": {
             "type": "object",
             "properties": {"reason": {"type": "string"}},
@@ -203,6 +204,8 @@ class ToolRunner:
         if not toxin:
             raise ToolError("toxin is required")
         species = args.get("species") or s.slots.species or (s.pet or {}).get("species")
+        plants = self._plants_heard()
+        toxin = self._plant_guard(toxin, species, plants)
         weight_kg = args.get("weight_kg")
         if weight_kg is None and args.get("weight_lb") is not None:
             weight_kg = tx.lb_to_kg(float(args["weight_lb"]))
@@ -226,7 +229,7 @@ class ToolRunner:
         result = tx.assess(
             toxin, species, None if weight_kg is None else float(weight_kg),
             None if amount is None else float(amount), args.get("unit") or s.slots.unit,
-            minutes, symptoms, parts=parts,
+            minutes, symptoms, parts=parts, also=[k for k in (*plants, s.slots.other_toxin) if k],
         )
         # Keep session slots in sync with what was actually assessed.
         s.slots.toxin, s.slots.species, s.slots.weight_kg = toxin, result["species"], result["weightKg"]
@@ -237,6 +240,26 @@ class ToolRunner:
             s.assessment_history.append({**s.assessment, "revision": (s.case or {}).get("revision")})
         s.assessment = result
         return {"ok": True, **result}
+
+    def _plants_heard(self) -> list[str]:
+        """Plants in play: the parsed slots, plus the last thing the caller named (a model engine fills no slots)."""
+        heard: list[str] = []
+        for entry in reversed(self.session.transcript):
+            if entry["role"] == "caller" and entry.get("kind") == "speech":
+                plants, _, other = tx.find_toxins(entry["text"])
+                if plants or other:  # a newer exposure replaces whatever another animal got into earlier
+                    heard = plants
+                    break
+        return list(dict.fromkeys([*self.session.slots.plants, *heard]))
+
+    @staticmethod
+    def _plant_guard(toxin: str, species: str | None, plants: list[str]) -> str:
+        """A model may confuse the "lilies": the caller's own words win where a mistake would miss an emergency."""
+        if toxin in tx.PLANTS and tx.VALLEY_LILY in plants:
+            return tx.VALLEY_LILY
+        if toxin in tx.LOOKALIKE_LILIES and tx.TRUE_LILY in plants and tx.normalize_species(species) == "cat":
+            return tx.TRUE_LILY
+        return toxin
 
     # ----------------------------------------------- find_nearest_er_clinics
     def find_nearest_er_clinics(self, args: dict) -> dict:
@@ -270,6 +293,9 @@ class ToolRunner:
         num = int(case_id.split("-")[1])
         bay = f"{clinic['bay_prefix']}-R1" if priority == "P1" else f"{clinic['bay_prefix']}-B{num % 9 + 1}"
         pet = s.pet or {}
+        # A second animal, or a true lily since renamed: the vet still needs to hear about the earlier report.
+        earlier = next((r["data"] for r in s.revisions if r["data"]["species"] != a["species"]
+                        or (r["data"]["toxin"] == tx.TRUE_LILY and a["toxin"] != tx.TRUE_LILY)), None)
         return {
             "caseId": case_id,
             "revision": revision,
@@ -282,6 +308,8 @@ class ToolRunner:
             "compound": a["compound"],
             "amount": a["amountText"],
             "anyExposure": a["anyExposure"],
+            "alsoReported": a["alsoReported"],
+            "earlierExposure": (f"{earlier['species']}, {earlier['toxinName']}, {earlier['amount']}" if earlier else None),
             "species": a["species"],
             "petName": pet.get("name"),
             "breed": pet.get("breed"),
@@ -304,9 +332,13 @@ class ToolRunner:
         }
 
     def _note_owed_transfer(self, case: dict) -> None:
-        """Any cat with a true-lily case is owed a warm transfer, whichever engine is driving."""
+        """A cat's true lily, or lily of the valley, is owed a warm transfer whichever engine is driving.
+
+        Once owed it stays owed, even if the plant is renamed: a vet confirms the identification.
+        """
         s = self.session
-        s.transfer_pending = s.handoff is None and case["toxin"] == "lilies" and case["species"] == "cat"
+        owed = case["toxin"] == tx.VALLEY_LILY or (case["toxin"] == tx.TRUE_LILY and case["species"] == "cat")
+        s.transfer_pending = s.handoff is None and (owed or s.transfer_pending)
 
     def create_or_update_triage_case(self, args: dict) -> dict:
         s = self.session
@@ -354,17 +386,38 @@ class ToolRunner:
             when = "hora desconocida" if es else "time unknown"
         else:
             when = f"hace ~{minutes:.0f} min" if es else f"~{minutes:.0f} min ago"
-        lily = a["toxin"] == "lilies"
-        feline_lily = lily and c["species"] == "cat"
+        key = a["toxin"]
+        plant = tx.is_plant(key)
+        feline_lily = key == tx.TRUE_LILY and c["species"] == "cat"
+        go = tx.TIER_RANK[tx.Tier(c["tier"])] >= tx.TIER_RANK[tx.Tier.URGENT_ER]
         weight = "" if c["weightKg"] is None else f" · {c['weightKg']} kg" + ("" if es else f" ({c['weightLb']} lb)")
-        if not a["anyExposure"]:
+        if key == "xylitol" and not a["anyExposure"]:
+            dose = f"{a['formula']} = {a['doseMgKg']} mg/kg xylitol\n" + (
+                "Manual Vet. Merck (perros): >100 mg/kg hipoglucemia; >500 mg/kg daño hepático." if es else
+                "Merck Vet Manual (dogs): >100 mg/kg low blood sugar; >500 mg/kg liver injury.")
+            if a["assumption"]:
+                dose += "\n" + ("Se asume 1 g de xilitol por chicle; revise el paquete." if es else
+                                "Assumes 1 g xylitol per piece; check the pack.")
+        elif key == "xylitol":
+            dose = ("Manual Vet. Merck: el xilitol solo intoxica a perros. Si un perro comió, vaya a urgencias." if es else
+                    "Merck Vet Manual: xylitol poisons dogs, not cats. If a dog ate any, go to an ER.")
+        elif not a["anyExposure"]:
             dose = f"{a['totalMg']:.0f} mg {a['compound']} = {a['doseMgKg']} mg/kg"
         elif feline_lily:
             dose = ("Cualquier contacto es una emergencia en gatos: no hay dosis segura." if es else
                     "Any exposure is an emergency for cats: there is no safe dose.")
-        elif lily:
+        elif key == tx.TRUE_LILY:
             dose = ("En perros los lirios verdaderos causan malestar digestivo leve." if es else
                     "In dogs, true lilies cause only mild stomach upset.")
+        elif key == tx.VALLEY_LILY:
+            dose = ("Glucósidos cardíacos: pueden alterar el ritmo del corazón en perros y gatos." if es else
+                    "Cardiac glycosides: can disturb the heart rhythm in dogs and cats.")
+        elif key in tx.OXALATE_LILIES:
+            dose = ("NO es un lirio verdadero: sin falla renal. Cristales de oxalato de calcio irritan la boca." if es
+                    else "NOT a true lily: no kidney failure. Calcium oxalate crystals sting the mouth.")
+        elif key == "peruvian_lily":
+            dose = ("NO es un lirio verdadero: sin falla renal en gatos. Malestar digestivo leve (tulipalina A)." if es
+                    else "NOT a true lily: no kidney failure in cats. Mild stomach upset (tulipalin A).")
         else:
             dose = ("Cualquier cantidad cuenta: no hay dosis segura conocida." if es else
                     "Any amount counts: no safe dose is established.")
@@ -374,11 +427,21 @@ class ToolRunner:
                 f"{name} · {c['species']}{weight}",
                 f"{a['toxinNameEs']}: {c['amount']}",
                 dose,
-                f"{'Contacto' if lily else 'Ingerido'} {when}",
-                f"Vaya a: {c['erClinicName']}, {c['erClinicAddress']} · Bahía {c['erBayCode']} ({c['erBayPriority']})",
+                f"{'Contacto' if plant else 'Ingerido'} {when}",
+                f"{'Vaya a' if go else 'Urgencias más cercanas'}: {c['erClinicName']}, {c['erClinicAddress']} · "
+                f"Bahía {c['erBayCode']} ({c['erBayPriority']})",
                 "NO: inducir vómito sin indicación del vet; NO dar comida, leche ni medicinas.",
                 "Lleve el envoltorio. Ayuda educativa, no diagnóstico veterinario.",
             ]
+            if plant:
+                lines[-2:] = [
+                    "NO provoque el vómito en casa. NO dar comida, leche ni medicinas.",
+                    "Lleve la planta o una foto. Ayuda educativa, no diagnóstico veterinario.",
+                ]
+            if key in tx.OXALATE_LILIES:
+                lines.insert(-2, "Enjuague la boca con agua. A urgencias si se hincha la cara o la lengua o le cuesta respirar.")
+            if key in tx.LOOKALIKE_LILIES and c["species"] == "cat":
+                lines.insert(-2, "Si pudiera ser un lirio verdadero (Pascua, tigre, asiático, de día), vaya a urgencias ya.")
             if feline_lily:
                 lines[-2:] = [
                     "En urgencias: descontaminación y suero IV de 48 a 72 h.",
@@ -391,13 +454,21 @@ class ToolRunner:
                 f"{name} · {c['species']}{weight}",
                 f"{a['toxinName']}: {c['amount']}",
                 dose,
-                f"{'Exposed' if lily else 'Ingested'} {when}" + (f" · signs: {c['symptoms']}" if a["symptoms"] else ""),
-                f"Go to: {c['erClinicName']}, {c['erClinicAddress']} · Bay {c['erBayCode']} ({c['erBayPriority']})",
+                f"{'Exposed' if plant else 'Ingested'} {when}" + (f" · signs: {c['symptoms']}" if a["symptoms"] else ""),
+                f"{'Go to' if go else 'Nearest ER'}: {c['erClinicName']}, {c['erClinicAddress']} · Bay {c['erBayCode']} "
+                f"({c['erBayPriority']})",
                 "Do NOT induce vomiting unless a vet tells you to. No food, milk or human meds.",
                 "Bring the wrapper. Educational triage aid, not a DVM diagnosis.",
             ]
-            if lily:
-                lines[-1] = "Bring the plant or a photo. Educational triage aid, not a DVM diagnosis."
+            if plant:
+                lines[-2:] = [
+                    "Do NOT make your pet vomit at home. No food, milk or human meds.",
+                    "Bring the plant or a photo. Educational triage aid, not a DVM diagnosis.",
+                ]
+            if key in tx.OXALATE_LILIES:
+                lines.insert(-2, "Rinse the mouth with water. ER now if face or tongue swells or breathing is hard.")
+            if key in tx.LOOKALIKE_LILIES and c["species"] == "cat":
+                lines.insert(-2, "If it could be a true lily (Easter, tiger, Asiatic, day lily), go to an ER now.")
             if feline_lily:
                 lines[-2:] = [
                     "ER plan: decontamination, then 48-72 h of IV fluids.",
@@ -481,28 +552,42 @@ def build_whisper(case: dict | None, language: str = "en-US", reason: str | None
             + (f": {reason}." if reason else ".")
             + " No dose calculated yet. Connecting the owner now."
         )
-    pet = case.get("petName") or f"unverified {case['species']}"
     breed = f", {case['breed']}" if case.get("breed") else ""
+    pet = case.get("petName")
+    who = f"{pet}{breed}, {case['species']}" if pet else f"Unverified {case['species']}{breed}"
     minutes = case.get("minutesSinceIngestion")
     when = f"about {minutes:.0f} minutes ago" if minutes is not None else "time unknown"
     weight = "weight not reported" if case.get("weightKg") is None else f"{case['weightKg']} kilograms"
     parts = [
         f"Pawline E R briefing. Case {case['caseId'].replace('-', ' ')}, revision {case['revision']}, {case['tier'].replace('_', ' ')}.",
-        f"{pet}{breed}, {case['species']}, {weight}.",
+        f"{who}, {weight}.",
     ]
+    toxin = case.get("toxin")
     if case.get("doseMgKg") is None:
-        lily = case.get("toxin") == "lilies"
         name = case["toxinName"][0].upper() + case["toxinName"][1:]
-        label, clock = (f"{name} exposure", "first contact") if lily else (name, "ingested")
+        label, clock = (f"{name} exposure", "first contact") if tx.is_plant(toxin) else (name, "ingested")
         parts.append(f"{label}: {case['amount']}, dose independent, {clock} {when}.")
     else:
         parts.append(
             f"{case['toxinName']}, {case['amount']}, {case['totalMg']:.0f} milligrams {case['compound']}, "
             f"{case['doseMgKg']} milligrams per kilogram, ingested {when}."
         )
+    if toxin == "xylitol" and (case.get("doseMgKg") or 0) >= 100:
+        liver = " and the 500 liver line" if case["doseMgKg"] >= 500 else ""
+        parts.append(f"Above the Merck 100 milligram per kilogram hypoglycemia line{liver}: check glucose, give dextrose.")
     parts.append(f"Signs: {case['symptoms']}.")
-    if case.get("toxin") == "lilies" and case["species"] == "cat":
+    if toxin == "lilies" and case["species"] == "cat":
         parts.append("Plan: decontamination, then I V fluid diuresis for 48 to 72 hours with daily renal values.")
+    elif toxin == tx.VALLEY_LILY:
+        parts.append("Plan: decontaminate only if no signs, monitor rhythm and potassium, digoxin Fab if needed.")
+    elif toxin in tx.OXALATE_LILIES:
+        parts.append("Not a true lily, so no kidney protocol: rinse the mouth and watch the airway.")
+    elif toxin == "peruvian_lily":
+        parts.append("Not a true lily, so no kidney protocol: supportive care and confirm the plant.")
+    if case.get("alsoReported"):
+        parts.append("Caller also named: " + ", ".join(case["alsoReported"]) + ".")
+    if case.get("earlierExposure"):
+        parts.append(f"Earlier on this call: {case['earlierExposure']}.")
     if case.get("allergies"):
         parts.append(f"Allergy: {case['allergies']}.")
     if case.get("chronic"):

@@ -120,10 +120,11 @@ def test_weight_conversions_match_demo_records():
     assert tx.kg_to_lb(BISCUIT_KG) == 39.7
 
 
-def test_all_eight_toxins_modelled_for_dogs_and_cats():
+def test_all_twelve_toxins_modelled_for_dogs_and_cats():
     assert set(tx.TOXINS) == {
         "dark_chocolate", "milk_chocolate", "baking_chocolate", "xylitol", "ibuprofen",
-        "grapes_raisins", "lilies", "acetaminophen",
+        "grapes_raisins", "lilies", "peace_lily", "calla_lily", "peruvian_lily",
+        "lily_of_the_valley", "acetaminophen",
     }
     for tox in tx.TOXINS.values():
         assert set(tox.bands) == {"dog", "cat"}
@@ -136,7 +137,7 @@ def test_theobromine_content_per_ounce():
     assert tx.TOXINS["dark_chocolate"].mg_per_unit["oz"] == 228
     assert tx.TOXINS["milk_chocolate"].mg_per_unit["oz"] == 58
     assert tx.TOXINS["baking_chocolate"].mg_per_unit["oz"] == 390
-    assert tx.TOXINS["xylitol"].mg_per_unit["piece"] == 300
+    assert tx.TOXINS["xylitol"].mg_per_unit["piece"] == 1000
     assert tx.TOXINS["ibuprofen"].mg_per_unit["tablet"] == 200
 
 
@@ -186,11 +187,14 @@ def test_milk_vs_baking_chocolate_same_weight_different_tiers():
     assert baking["doseMgKg"] == 78.2 and baking["tier"] == "CRITICAL_ER"
 
 
-@pytest.mark.parametrize("pieces,tier", [(1, "VET_CALLBACK"), (3, "URGENT_ER"), (20, "CRITICAL_ER")])
-def test_xylitol_hypoglycemia_and_hepatic_thresholds(pieces, tier):
+@pytest.mark.parametrize(
+    "pieces,band,tier",
+    [(0.5, "SUB-THRESHOLD", "VET_CALLBACK"), (1, "HYPOGLYCEMIA", "CRITICAL_ER"), (5, "HEPATIC NECROSIS", "CRITICAL_ER")],
+)
+def test_xylitol_hypoglycemia_and_hepatic_thresholds(pieces, band, tier):
     r = tx.assess("xylitol", "dog", STATED_22LB_KG, pieces, "piece")
-    assert r["doseMgKg"] == round(pieces * 300 / STATED_22LB_KG, 1)
-    assert r["tier"] == tier
+    assert r["doseMgKg"] == round(pieces * 1000 / STATED_22LB_KG, 1)
+    assert r["band"] == band and r["tier"] == tier
 
 
 @pytest.mark.parametrize(
@@ -914,16 +918,16 @@ def test_openai_engine_executes_tool_calls(tmp_path, clock):
                 {"id": "c1", "type": "function", "function": {"name": "calculate_toxin_risk", "arguments": args}}]}
         else:
             tool_msg = body["messages"][-1]
-            assert tool_msg["role"] == "tool" and '"doseMgKg": 90.2' in tool_msg["content"]
-            msg = {"role": "assistant", "content": "That's 90.2 milligrams per kilogram. Go to the ER now."}
+            assert tool_msg["role"] == "tool" and '"doseMgKg": 300.6' in tool_msg["content"]
+            msg = {"role": "assistant", "content": "That's 300.6 milligrams per kilogram. Go to the ER now."}
         return httpx.Response(200, json={"choices": [{"message": msg}]})
 
     eng = OpenAIEngine(make_settings(tmp_path, openai_api_key="k"), clock, httpx.Client(transport=httpx.MockTransport(handler)))
     r, s = runner_for(tmp_path, clock)
     s.add_caller("he ate 3 pieces of sugar free gum")
     turn = eng.handle_prompt(s, "he ate 3 pieces of sugar free gum", r)
-    assert "90.2" in turn.text and s.tools[0]["name"] == "calculate_toxin_risk"
-    assert s.assessment["tier"] == "URGENT_ER"
+    assert "300.6" in turn.text and s.tools[0]["name"] == "calculate_toxin_risk"
+    assert s.assessment["tier"] == "CRITICAL_ER"
 
 
 # =============================================================== v2.2 feline true lily (Mochi, ?demo=2)
@@ -1017,7 +1021,9 @@ def test_species_guard_the_nephrotoxin_rule_is_feline_only():
         tx.assess("dark_chocolate", "cat", None, 1)
     for name in ["Easter lily", "tiger lily", "stargazer lilies", "daylily", "lirio", "azucena"]:
         assert tx.resolve_toxin(name) == "lilies", name
-    for name in ["lily of the valley", "lily-of-the-valley", "gloriosa lily", "flame lily", "lirio de los valles"]:
+    for name in ["lily of the valley", "lily-of-the-valley", "lirio de los valles"]:
+        assert tx.resolve_toxin(name) == "lily_of_the_valley", name
+    for name in ["gloriosa lily", "flame lily"]:
         assert tx.resolve_toxin(name) is None, name
 
 
@@ -1028,9 +1034,12 @@ def test_lily_of_the_valley_goes_to_a_vet_not_to_the_true_lily_rule(client, spec
         collect(ws)
         frames = say(ws, f"My 30 pound {species} chewed our lily of the valley", stop_on_end=True)
     reply = text_of(frames)
-    assert "isn't a true lily" in reply and "monitor" not in reply and frames[-1]["type"] == "end"
+    assert "monitor" not in reply.lower() and frames[-1]["type"] == "end"
     snap = client.get(f"/api/sessions/SIM-valley-{species}").json()
-    assert snap["assessment"] is None and snap["handoff"]["handoffData"]["reason"] == "er_vet_handoff"
+    assert snap["assessment"]["toxin"] == "lily_of_the_valley"
+    assert snap["assessment"]["tier"] == "CRITICAL_ER"
+    assert snap["assessment"]["compound"] == "cardiac glycosides"
+    assert snap["handoff"]["handoffData"]["reason"] == "er_vet_handoff"
 
 
 def test_denying_a_lookalike_keeps_the_true_lily_flow(client):
@@ -1456,3 +1465,97 @@ def test_a_dogs_pin_cannot_rewrite_an_open_cat_lily_case(client):
     assert "leaving that record aside" in text_of(frames) and frames[-1]["type"] == "end"
     assert snap["case"]["species"] == "cat" and snap["case"]["tier"] == "CRITICAL_ER" and snap["pet"] is None
     assert snap["pin"]["failures"] == 0
+
+
+# =============================================================== v2.3 false lilies, xylitol & redacted audit export
+
+@pytest.mark.parametrize("phrase,expected", [
+    ("peace lily", "peace_lily"),
+    ("Spathiphyllum", "peace_lily"),
+    ("calla lily", "calla_lily"),
+    ("Zantedeschia", "calla_lily"),
+    ("Peruvian lily", "peruvian_lily"),
+    ("Alstroemeria", "peruvian_lily"),
+    ("birch sugar", "xylitol"),
+    ("sugar-free gum", "xylitol"),
+])
+def test_v23_toxin_aliases_resolve_cleanly(phrase, expected):
+    assert tx.resolve_toxin(phrase) == expected
+
+
+@pytest.mark.parametrize("species", ["cat", "dog"])
+@pytest.mark.parametrize("toxin_key", ["peace_lily", "calla_lily"])
+def test_peace_and_calla_lilies_are_oxalate_amber_not_aki(species, toxin_key):
+    r = tx.assess(toxin_key, species, MOCHI_KG, 1, "leaf")
+    assert r["tier"] == "VET_CALLBACK"
+    assert r["compound"] == "insoluble calcium oxalate crystals"
+    assert r["needsDialysis"] is False
+    assert "not a true lily" in r["note"].lower()
+
+
+@pytest.mark.parametrize("species", ["cat", "dog"])
+def test_peruvian_lily_is_mild_gi_not_nephrotoxic(species):
+    r = tx.assess("peruvian_lily", species, MOCHI_KG, 1, "petal")
+    assert r["tier"] == "SAFE_MONITOR"
+    assert r["compound"] == "tulipalin A"
+    assert r["needsDialysis"] is False
+    assert "not a true lily" in r["note"].lower()
+
+
+def test_peace_lily_live_call_does_not_over_triage_as_aki_and_forbids_home_emesis(client):
+    reply, snap = talk(client, "SIM-peace-lily", "My cat chewed a peace lily leaf 10 minutes ago")
+    assert snap["assessment"]["toxin"] == "peace_lily"
+    assert snap["case"]["tier"] == "VET_CALLBACK"
+    assert "not a true lily" in reply.lower() or "oxalate" in reply.lower()
+    assert_never_advises_home_emesis(snap)
+
+
+def test_xylitol_birch_sugar_dog_hypoglycemia_and_hepatic_vs_cat_safe(client):
+    # Dog: 10 kg eating 2g birch sugar -> 200 mg/kg hypoglycemia CRITICAL_ER
+    dog_hypo = tx.assess("xylitol", "dog", 10.0, 2, "g")
+    assert dog_hypo["doseMgKg"] == 200.0 and dog_hypo["band"] == "HYPOGLYCEMIA" and dog_hypo["tier"] == "CRITICAL_ER"
+    # Dog: 10 kg eating 6g xylitol -> 600 mg/kg hepatic necrosis CRITICAL_ER
+    dog_liver = tx.assess("xylitol", "dog", 10.0, 6, "g")
+    assert dog_liver["doseMgKg"] == 600.0 and dog_liver["band"] == "HEPATIC NECROSIS" and dog_liver["tier"] == "CRITICAL_ER"
+    # Cat: Merck reports toxicosis in dogs only
+    cat = tx.assess("xylitol", "cat", MOCHI_KG, 1, "piece")
+    assert cat["tier"] == "SAFE_MONITOR" and cat["anyExposure"] is True
+
+    # Live simulated call with birch sugar on Biscuit (18 kg): 3 pieces = 3000 mg -> 166.7 mg/kg CRITICAL_ER
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-xylitol-live"))
+        collect(ws)
+        enter_pin(ws, BISCUIT_PIN)
+        frames = say(ws, "Biscuit ate 3 pieces of sugar-free gum with birch sugar 20 minutes ago", stop_on_end=True)
+    snap = client.get("/api/sessions/SIM-xylitol-live").json()
+    assert snap["assessment"]["toxin"] == "xylitol"
+    assert snap["assessment"]["doseMgKg"] == round(3000 / BISCUIT_KG, 1)
+    assert snap["case"]["tier"] == "CRITICAL_ER" and frames[-1]["type"] == "end"
+
+
+def test_audit_export_endpoint_redacts_pins_phones_and_secrets(client):
+    d = mochi_replay(client, "/ws/relay?sim=1&demo=2", "SIM-audit-mochi")
+    sid = sid_of("/ws/relay?sim=1&demo=2", "SIM-audit-mochi")
+    resp = client.get(f"/api/sessions/{sid}/audit")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("application/json")
+    assert 'attachment; filename="pawline-audit-' in resp.headers["content-disposition"]
+    raw = resp.text
+    assert MOCHI_PIN not in raw, "entered PIN must never leak in audit JSON"
+    data = resp.json()
+    assert data["schema"] == "pawline.audit/v1"
+    assert data["conversationRelay"]["framesSeen"] > 0
+    assert data["tools"]["count"] > 0
+    assert len(data["caseRevisions"]) == 2
+    assert data["sbar"]["acuity"] == "RED"
+    assert all(f["data"].get("digit") == "•" for f in data["conversationRelay"]["frames"] if f["type"] == "dtmf")
+    # Also test redact helper directly against spoken PINs, phones, and Twilio/API tokens
+    from server.audit import redact
+    cleaned = redact(
+        {"from": "+12065550199", "note": "My PIN is 2409 and AC" + "a" * 32 + " sk-secretkey1234567890"},
+        {"2409"},
+    )
+    assert cleaned["from"] == "•••• 0199"
+    assert "2409" not in cleaned["note"]
+    assert "aaaa" not in cleaned["note"]
+    assert "sk-secretkey" not in cleaned["note"]

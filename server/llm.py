@@ -56,6 +56,7 @@ UNIT_WORDS = {
     "flower": r"flowers?|flor(?:es)?",
     "petal": r"petals?|p[eé]talos?",
     "pollen": r"pollen|polen",
+    "tsp": r"tsp|teaspoons?|cucharaditas?",
     "mg": r"mg|milligrams?|miligramos?",
 }
 _UNIT_ALT = "|".join(f"(?P<u_{k}>{v})" for k, v in UNIT_WORDS.items())
@@ -109,13 +110,21 @@ SYMPTOM_PATTERNS = {
     "seizure": r"seiz\w*|convuls\w*",
     "collapse": r"collaps\w*|colaps\w*|passed out|desmay\w*",
     "unconscious": r"unconscious|won'?t wake|unresponsive|not responding|inconsciente",
-    "difficulty breathing": r"can'?t breathe|trouble breathing|difficulty breathing|struggling to breathe|no puede respirar",
-    "pale gums": r"pale gums|blue gums|enc[ií]as p[aá]lidas",
+    "difficulty breathing": (
+        r"can'?t breathe|trouble breathing|difficulty breathing|struggling to breathe|no puede respirar|"
+        r"choking|wheez\w*|gasping"
+    ),
+    "pale gums": r"pale gums|blue gums|gums (?:are |look |turned )?(?:pale|blue|white)|enc[ií]as p[aá]lidas",
     "racing heart": r"racing heart|heart (?:is )?racing|coraz[oó]n acelerado",
     "vomiting blood": r"vomiting blood|blood in (?:his |her |the )?vomit",
     "wobbling": r"wobbl\w*|stumbl\w*|tambale\w*",
     "lethargy": r"letharg\w*|\bweak\b|d[eé]bil|deca[ií]d\w*",
-    "facial swelling": r"swollen face|facial swelling|face is swollen|cara hinchada",
+    "facial swelling": (
+        r"swollen (?:face|tongue|lips?|mouth|throat)|facial swelling|"
+        r"(?:face|tongue|lips?|mouth|throat) (?:is |are |looks? )?(?:swollen|swelling)|can'?t swallow|"
+        r"trouble swallowing|cara hinchada|(?:lengua|boca|garganta) hinchada"
+    ),
+    "mouth pain": r"paw(?:ing|s|ed)? (?:at )?(?:(?:his|her|its|their|the) )?(?:mouth|face|muzzle)|mouth hurts",
     "vomiting": r"vomit\w*|threw up|throwing up|v[oó]mit\w*|vomit[oó]",
     "diarrhea": r"diarr\w*",
     "drooling": r"drool\w*|babe\w*",
@@ -153,6 +162,12 @@ SPANISH_WORDS = {
 }
 ENGLISH_WORDS = {"my", "the", "he", "she", "ate", "just", "and", "is", "of", "a", "dog", "cat", "minutes", "ago", "wait"}
 CORRECTION_RE = re.compile(r"\b(actually|wait|correction|i mean|not .{1,20}|en realidad|espera|perd[oó]n|no fue)\b", re.I)
+# "Oh, it's a peace lily" after "my cat ate a lily" names the plant; "I think it might be" does not.
+IDENTIFY_RE = re.compile(r"\b(?:it'?s|it is|it was|that'?s|that is|turns out|(?:tag|label) says|es (?:un|una)|era (?:un|una))\b")
+UNCERTAIN_RE = re.compile(
+    r"\b(?:not sure|don'?t know|not certain|unsure|maybe|might|may be|could be|i think|i guess|probably|looks like|"
+    r"no s[eé]|creo|quiz[aá]s?|tal vez|parece)\b|\?"
+)
 THANKS_RE = re.compile(r"\b(thank you|thanks|bye|goodbye|gracias|adi[oó]s)\b", re.IGNORECASE)
 EMERGENCY_RE = re.compile(r"\b(emergency|emergencia)\b", re.IGNORECASE)
 
@@ -181,6 +196,9 @@ class Parsed:
     minutes_ago: float | None = None
     symptoms: set[str] = field(default_factory=set)
     parts: list[str] = field(default_factory=list)
+    plants: list[str] = field(default_factory=list)
+    denied: list[str] = field(default_factory=list)
+    other: str | None = None
     no_symptoms: bool = False
     pin: str | None = None
     correction: bool = False
@@ -214,17 +232,21 @@ def parse_utterance(text: str) -> Parsed:
         unit = wm.group("u")
         p.weight_kg = tx.lb_to_kg(n) if unit.startswith(("lb", "pound", "libra")) else round(n, 2)
 
-    p.toxin = tx.resolve_toxin(low)
+    p.plants, p.denied, p.other = tx.find_toxins(low)
     # "My dog ate a lily, and so did my cat": the cat decides.
-    if p.toxin == "lilies" and "cat" in animals_mentioned(low):
+    if tx.TRUE_LILY in p.plants and "cat" in animals_mentioned(low):
         p.species = "cat"
+    p.toxin = tx.primary_toxin(p.plants, p.other, p.species)
 
-    for am in AMOUNT_RE.finditer(low):
-        if _negated(low, am.start()):
-            continue
-        unit = next(k[2:] for k, v in am.groupdict().items() if k.startswith("u_") and v)
-        p.amount, p.unit = _qty(am.group("qty")), unit
-        break
+    amounts = [
+        (_qty(am.group("qty")), next(k[2:] for k, v in am.groupdict().items() if k.startswith("u_") and v))
+        for am in AMOUNT_RE.finditer(low)
+        if not _negated(low, am.start())
+    ]
+    if amounts:
+        # "A leaf of the peace lily and three pieces of gum": the dose takes the amount that fits what is scored.
+        plant = tx.is_plant(p.toxin)
+        p.amount, p.unit = sorted(amounts, key=lambda found: (found[1] in tx.PLANT_UNITS) != plant)[0]
     if p.amount is None:
         for dm in DIRECT_TOXIN_RE.finditer(low):
             if _negated(low, dm.start()):
@@ -350,18 +372,37 @@ UNIT_ES = {
 }
 BAND_EN = {
     "SAFE": "safe", "MILD GI": "mild stomach-upset", "CARDIAC": "cardiac", "SEIZURE / CRITICAL": "seizure-risk",
-    "SUB-THRESHOLD": "sub-threshold", "HYPOGLYCEMIA": "low-blood-sugar", "HEPATIC FAILURE": "liver-failure",
+    "SUB-THRESHOLD": "sub-threshold", "HYPOGLYCEMIA": "low-blood-sugar", "HEPATIC NECROSIS": "liver-necrosis",
     "GI ULCER": "stomach-ulcer", "RENAL": "kidney-injury", "CNS / CRITICAL": "neurologic, critical",
     "HEPATIC / MetHb": "liver and blood toxicity", "ANY DOSE": "dangerous-at-any-dose", "METHEMOGLOBINEMIA": "methemoglobinemia",
 }
 BAND_ES = {
     "SAFE": "seguro", "MILD GI": "de malestar digestivo leve", "CARDIAC": "cardíaco", "SEIZURE / CRITICAL": "de riesgo de convulsiones",
-    "SUB-THRESHOLD": "bajo el umbral", "HYPOGLYCEMIA": "de hipoglucemia", "HEPATIC FAILURE": "de falla hepática",
+    "SUB-THRESHOLD": "bajo el umbral", "HYPOGLYCEMIA": "de hipoglucemia", "HEPATIC NECROSIS": "de necrosis hepática",
     "GI ULCER": "de úlcera gástrica", "RENAL": "de daño renal", "CNS / CRITICAL": "neurológico crítico",
     "HEPATIC / MetHb": "de toxicidad hepática", "ANY DOSE": "peligroso a cualquier dosis", "METHEMOGLOBINEMIA": "de metahemoglobinemia",
 }
 SYMPTOM_EN = {"tremors": "shaking", "seizure": "a seizure", "collapse": "collapse", "difficulty breathing": "trouble breathing"}
 SYMPTOM_ES = {"tremors": "los temblores", "seizure": "las convulsiones", "collapse": "el colapso", "difficulty breathing": "la dificultad para respirar"}
+# Signs that send a plant or sweetener exposure to the ER, as the plant and xylitol replies name them.
+ALARM_EN = {**SYMPTOM_EN, "unconscious": "unresponsiveness", "pale gums": "pale gums", "wobbling": "wobbling",
+            "lethargy": "weakness", "facial swelling": "swelling", "racing heart": "a racing heart",
+            "vomiting blood": "blood in the vomit"}
+ALARM_ES = {**SYMPTOM_ES, "unconscious": "la falta de respuesta", "pale gums": "las encías pálidas",
+            "wobbling": "el tambaleo", "lethargy": "la debilidad", "facial swelling": "la hinchazón",
+            "racing heart": "el corazón acelerado", "vomiting blood": "la sangre en el vómito"}
+SPOKEN_PLANT = {
+    "peace_lily": ("A peace lily", "El lirio de la paz"), "calla_lily": ("A calla lily", "La cala"),
+    "peruvian_lily": ("A Peruvian lily", "El lirio del Perú"),
+    "lily_of_the_valley": ("Lily of the valley", "El lirio de los valles"),
+}
+
+
+def spoken_alarm(symptoms: list[str], es: bool) -> str:
+    """The first alarming sign, critical ones before urgent ones."""
+    names = ALARM_ES if es else ALARM_EN
+    ranked = sorted((x for x in symptoms if x in names), key=lambda x: x not in tx.CRITICAL_SIGNS)
+    return names[ranked[0]] if ranked else ""
 
 
 def amount_phrase(amount: float, unit: str, es: bool = False) -> str:
@@ -426,6 +467,7 @@ class BaseEngine:
                     f"Thanks, {first}. I have {pet['name']}, your {pet['weightLb']:g}-pound {pet['breed'].lower()}, "
                     f"{pet['age']} old{extra}. What did {he} eat, how much, and about when?"
                 )
+            self.settle_toxin(s)
             if self.ready(s):
                 follow = self.assess_turn(s, tools, correction=False)
                 turn.actions.extend(follow.actions)
@@ -459,6 +501,11 @@ class BaseEngine:
             )
         return turn
 
+    def settle_toxin(self, s: CallSession) -> None:
+        """Which named exposure is scored depends on the animal, so choose again whenever either changes."""
+        sl = s.slots
+        sl.toxin = tx.primary_toxin(sl.plants, sl.other_toxin, sl.species) or sl.toxin
+
     def ready(self, s: CallSession) -> bool:
         sl = s.slots
         if not (sl.species and sl.toxin):
@@ -471,15 +518,21 @@ class BaseEngine:
     def complete_transfer(self, s: CallSession, tools: ToolRunner) -> AgentTurn:
         """Warm-transfer a case that was held for one exposure-history question."""
         turn = AgentTurn()
-        res = tools.call("escalate_er_vet_handoff", {"reason": "CRITICAL_ER feline true-lily exposure"})
-        clinic = (s.case or {}).get("erClinicName")
+        case = s.case or {}
+        species = case.get("species") or "cat"
+        reason = {
+            tx.TRUE_LILY: "CRITICAL_ER feline true-lily exposure",
+            tx.VALLEY_LILY: "CRITICAL_ER lily of the valley exposure",
+        }.get(case.get("toxin"), "confirm the exposure with the caller")
+        res = tools.call("escalate_er_vet_handoff", {"reason": reason})
+        clinic = case.get("erClinicName")
         if s.is_spanish:
             go = f"Vaya a {clinic} ahora" if clinic else "Vaya a urgencias veterinarias ahora"
             turn.say(f"De acuerdo. {go} y no le provoque el vómito. Le estoy conectando ahora con el veterinario de "
                      "urgencias de guardia. No cuelgue.")
         else:
             go = f"Head to {clinic} now" if clinic else "Head to an emergency vet now"
-            turn.say(f"Okay. {go}, and don't make your cat vomit on the way. I'm connecting you to the on-call "
+            turn.say(f"Okay. {go}, and don't make your {species} vomit on the way. I'm connecting you to the on-call "
                      "emergency vet right now. Please stay on the line.")
         turn.end(res.get("handoffData"))
         return turn
@@ -512,7 +565,7 @@ class BaseEngine:
         mentioned = animals_mentioned(text)
         if other not in mentioned:
             return
-        toxin = tx.resolve_toxin(text)
+        toxin = tx.resolve_toxin(text, other)
         if (toxin or s.slots.toxin) == "lilies":
             if other != "cat":
                 return
@@ -521,6 +574,7 @@ class BaseEngine:
         s.pet = None
         sl = s.slots
         sl.species, sl.weight_kg, sl.amount, sl.unit, sl.parts, sl.symptoms = other, None, None, None, [], set()
+        sl.plants, sl.other_toxin = [], None
         s.add_system(f"Different animal: the record on file does not apply to this {other}")
 
     def respond(self, s: CallSession, text: str, tools: ToolRunner, switched: bool = False) -> AgentTurn:
@@ -547,27 +601,28 @@ class MockTriageEngine(BaseEngine):
             return self.pin_turn(s, p.pin, tools)
 
         low = text.lower()
-        if any(not _negated(low, m.start()) for m in tx.LOOKALIKE_LILY_RE.finditer(low)):
+        if any(not _negated(low, m.start()) for m in tx.FLAME_LILY_RE.finditer(low)):
             return self.lookalike_lily_turn(s, tools)
 
         sl = s.slots
-        before = (sl.toxin, sl.amount, sl.unit, sl.species, sl.weight_kg, tuple(sorted(sl.symptoms)), tuple(sl.parts))
+        def facts() -> tuple:
+            return (sl.toxin, sl.amount, sl.unit, sl.species, sl.weight_kg, tuple(sorted(sl.symptoms)), tuple(sl.parts),
+                    tuple(sl.plants), sl.other_toxin)
+
+        before = facts()
         if s.pet is None:
             # A second, unaffected animal never turns a cat's lily case into a dog's.
             if p.species and not (sl.species == "cat" and p.species == "dog" and (p.toxin or sl.toxin) == "lilies"):
                 sl.species = p.species
             if p.weight_kg:
                 sl.weight_kg = p.weight_kg
-        if p.toxin:
-            # "chocolate" alone should not overwrite a more specific chocolate already captured.
-            if not (p.toxin == "dark_chocolate" and sl.toxin in {"milk_chocolate", "baking_chocolate"}
-                    and "dark" not in text.lower() and "70" not in text):
-                sl.toxin = p.toxin
+        previous = sl.toxin
+        self.note_toxins(s, p, low)
+        # "One petal" is never a dose of something else, and three pieces of gum are never petals.
+        if previous and sl.toxin != previous and tx.is_plant(previous) != tx.is_plant(sl.toxin):
+            sl.amount = sl.unit = None
         if p.amount is not None:
-            sl.amount = p.amount
-            sl.unit = coerce_unit(sl.toxin, p.unit) if sl.toxin else p.unit
-        elif sl.toxin and sl.unit:
-            sl.unit = coerce_unit(sl.toxin, sl.unit)
+            sl.amount, sl.unit = p.amount, p.unit
         new_parts = [x for x in p.parts if x not in sl.parts]
         if p.minutes_ago is not None:
             earlier = sl.minutes_since(self.clock())
@@ -577,12 +632,11 @@ class MockTriageEngine(BaseEngine):
         if p.no_symptoms:
             sl.symptoms = set()
         sl.symptoms |= p.symptoms
-        if s.transfer_pending:
+        if s.transfer_pending and sl.toxin == "lilies":
             new_parts += self.exposure_answer(s, low, sl.parts + new_parts)
         sl.parts += new_parts
-        after = (sl.toxin, sl.amount, sl.unit, sl.species, sl.weight_kg, tuple(sorted(sl.symptoms)), tuple(sl.parts))
         # The species guard runs before this turn, so also compare against the animal the case was opened for.
-        changed = before != after or (s.case is not None and s.case["species"] != sl.species)
+        changed = before != facts() or (s.case is not None and s.case["species"] != sl.species)
 
         # Whatever the caller says next, the owed transfer happens now, with anything new added first.
         if s.transfer_pending and (not changed or self.ready(s)):
@@ -608,6 +662,10 @@ class MockTriageEngine(BaseEngine):
             turn.end(res.get("handoffData"))
             return turn
 
+        # Dangerous to dogs and cats alike: no need to ask which one before a vet takes over.
+        if sl.toxin == tx.VALLEY_LILY and not sl.species:
+            return self.lookalike_lily_turn(s, tools, valley=True)
+
         if s.case is not None and not changed:
             if p.thanks:
                 clinic = s.case["erClinicName"]
@@ -626,6 +684,10 @@ class MockTriageEngine(BaseEngine):
                 turn.say("Los lirios pueden ser mortales para los gatos. ¿Es un gato o un perro?" if es else
                          "Lilies can be deadly to cats. Is this a cat or a dog?")
                 return turn
+            if tx.is_plant(sl.toxin):
+                turn.say("Entendido, no es un lirio verdadero. ¿Es un gato o un perro?" if es else
+                         "Got it, that isn't a true lily. Is this a cat or a dog?")
+                return turn
             turn.say("¿Es perro o gato, y cuánto pesa más o menos?" if es else
                      "I can help. Is this a dog or a cat, and roughly how much does your pet weigh?")
             return turn
@@ -642,12 +704,31 @@ class MockTriageEngine(BaseEngine):
                      "What did your pet eat or get into, and about how long ago?")
             return turn
         if not self.ready(s):
+            if sl.toxin == "xylitol":
+                turn.say("¿Cuánto comió? Por ejemplo, cuántos chicles, o cuántos gramos." if es else
+                         "Roughly how much did your pet eat? For example, how many pieces of gum, or how many grams?")
+                return turn
             unit = (UNIT_ES if es else UNIT_EN).get(tx.TOXINS[sl.toxin].default_unit, ("unidad", "unidades"))[1]
             turn.say(f"¿Cuánto comió, más o menos? Por ejemplo, cuántas {unit}." if es else
                      f"Roughly how much did your pet eat? For example, how many {unit}?")
             return turn
 
         return self.assess_turn(s, tools, correction=s.case is not None)
+
+    def note_toxins(self, s: CallSession, p: Parsed, low: str) -> None:
+        """Remember what was named, so the scored exposure follows corrections and the animal."""
+        sl = s.slots
+        # "chocolate" alone should not overwrite a more specific chocolate already captured.
+        if p.other and not (p.other == "dark_chocolate" and (sl.other_toxin or sl.toxin) in
+                            {"milk_chocolate", "baking_chocolate"} and "dark" not in low and "70" not in low):
+            sl.other_toxin = p.other
+        if not UNCERTAIN_RE.search(low):
+            sl.plants = [k for k in sl.plants if k not in p.denied]
+            # "Actually it's a peace lily" replaces the lily reported earlier. A guess never does.
+            if p.plants and tx.TRUE_LILY not in p.plants and (p.correction or IDENTIFY_RE.search(low)):
+                sl.plants = []
+        sl.plants += [k for k in p.plants if k not in sl.plants]
+        self.settle_toxin(s)
 
     @staticmethod
     def exposure_answer(s: CallSession, low: str, known: list[str]) -> list[str]:
@@ -663,19 +744,30 @@ class MockTriageEngine(BaseEngine):
             return ["pollen or vase water"]
         return []
 
-    def lookalike_lily_turn(self, s: CallSession, tools: ToolRunner) -> AgentTurn:
-        """Lily of the valley and flame lilies poison the heart and organs; the true-lily rule must not score them."""
+    def lookalike_lily_turn(self, s: CallSession, tools: ToolRunner, valley: bool = False) -> AgentTurn:
+        """A dangerous "lily" that can't be scored yet: a flame lily, or lily of the valley in an unnamed pet."""
         turn = AgentTurn()
         res = tools.call("escalate_er_vet_handoff", {
-            "reason": "lily of the valley or flame lily: dangerous, not a true lily, not in the calculator",
+            "reason": "lily of the valley (cardiac glycosides), species not yet given" if valley else
+            "flame or gloriosa lily: dangerous, not a true lily, not in the calculator",
         })
-        turn.say(
-            "Esa planta no es un lirio verdadero y puede ser muy peligrosa por otra razón, así que no voy a adivinar. "
-            "No le provoque el vómito. Le estoy conectando ahora con el veterinario de urgencias de guardia. No cuelgue."
-            if s.is_spanish else
-            "That plant isn't a true lily, and it can be very dangerous in its own way, so I won't guess. Don't make "
-            "your pet vomit. I'm connecting you to the on-call emergency vet right now. Please stay on the line."
-        )
+        if valley:
+            turn.say(
+                "El lirio de los valles no es un lirio verdadero, pero puede alterar el ritmo del corazón en perros y "
+                "gatos: es una emergencia. No le provoque el vómito. Le estoy conectando ahora con el veterinario de "
+                "urgencias de guardia. No cuelgue." if s.is_spanish else
+                "Lily of the valley isn't a true lily, but it can disturb the heart rhythm in dogs and cats, so this is "
+                "an emergency. Don't make your pet vomit. I'm connecting you to the on-call emergency vet right now. "
+                "Please stay on the line."
+            )
+        else:
+            turn.say(
+                "Esa planta no es un lirio verdadero y puede ser muy peligrosa por otra razón, así que no voy a "
+                "adivinar. No le provoque el vómito. Le estoy conectando ahora con el veterinario de urgencias de "
+                "guardia. No cuelgue." if s.is_spanish else
+                "That plant isn't a true lily, and it can be very dangerous in its own way, so I won't guess. Don't "
+                "make your pet vomit. I'm connecting you to the on-call emergency vet right now. Please stay on the line."
+            )
         turn.end(res.get("handoffData"))
         return turn
 
@@ -685,12 +777,15 @@ class MockTriageEngine(BaseEngine):
         turn = AgentTurn()
         es = s.is_spanish
         prev = s.case
+        owed = s.transfer_pending
         amount = sl.amount
+        unit = coerce_unit(sl.toxin, sl.unit) or tx.TOXINS[sl.toxin].default_unit
+        if tx.is_plant(sl.toxin) and sl.unit not in tx.PLANT_UNITS:
+            amount = None  # don't invent "1 leaf" out of "a piece"
         if amount is None and not tx.is_dose_independent(sl.toxin, sl.species):
             amount = 1
         risk = tools.call("calculate_toxin_risk", {
-            "toxin": sl.toxin, "amount": amount,
-            "unit": sl.unit or tx.TOXINS[sl.toxin].default_unit,
+            "toxin": sl.toxin, "amount": amount, "unit": unit,
             "minutes_since_ingestion": sl.minutes_since(self.clock()), "symptoms": sorted(sl.symptoms),
         })
         if not risk.get("ok"):
@@ -716,7 +811,8 @@ class MockTriageEngine(BaseEngine):
             new_signs = sorted(set(risk["symptoms"]) - set(prev["symptoms"].split(", ")))
             if risk["symptoms"] and new_signs:
                 bits.append("new signs: " + ", ".join(new_signs))
-            reason = "Caller correction (barge-in): " + ("; ".join(bits) or "details updated")
+            lead = "Second animal on this call: " if prev["species"] != risk["species"] else "Caller correction (barge-in): "
+            reason = lead + ("; ".join(bits) or "details updated")
         case_res = tools.call("create_or_update_triage_case", {"reason": reason or "Initial triage"})
         tools.call("send_sms_care_card", {})
         critical = tier == tx.Tier.CRITICAL_ER
@@ -725,21 +821,243 @@ class MockTriageEngine(BaseEngine):
         ask_history = (prev is None and risk["toxin"] == "lilies" and risk["species"] == "cat"
                        and "vase water" not in risk["exposureParts"] and not risk["symptoms"])
         handoff = None
-        if critical and not ask_history:
-            why = "CRITICAL_ER " + (f"{risk['doseMgKg']} mg/kg" if not risk["anyExposure"] else risk["band"])
+        # An owed transfer still happens when the plant turns out to be something milder: a vet confirms it.
+        if (critical or owed) and not ask_history:
+            if critical:
+                why = "CRITICAL_ER " + (f"{risk['doseMgKg']} mg/kg" if not risk["anyExposure"] else risk["band"])
+            else:
+                why = f"confirm the exposure: a true lily was reported, now {risk['toxinName']}"
             if risk["symptoms"]:
                 why += "; signs: " + ", ".join(risk["symptoms"])
             handoff = tools.call("escalate_er_vet_handoff", {"reason": why})
         # A different animal is a fresh warning, not an amendment of the last one.
         amended = correction and prev is not None and prev["species"] == risk["species"]
-        turn.say(self.compose(s, risk, case_res.get("case") or s.case, amended=amended, ask_history=ask_history))
+        turn.say(self.compose(s, risk, case_res.get("case") or s.case, amended=amended, ask_history=ask_history,
+                              confirming=handoff is not None and not critical))
         if handoff is not None:
             turn.end(handoff.get("handoffData"))
         return turn
 
-    def compose(self, s: CallSession, a: dict, case: dict, amended: bool, ask_history: bool = False) -> str:
-        if a["toxin"] == "lilies" and a["species"] == "cat":
-            return self.compose_feline_lily(s, a, case, amended, ask_history)
+    def compose(self, s: CallSession, a: dict, case: dict, amended: bool, ask_history: bool = False,
+                confirming: bool = False) -> str:
+        es = s.is_spanish
+        if a["toxin"] in (*tx.LOOKALIKE_LILIES, tx.VALLEY_LILY):
+            reply = self.compose_plant(s, a, case, amended, confirming)
+        elif a["toxin"] == "lilies" and a["species"] == "cat":
+            reply = self.compose_feline_lily(s, a, case, amended, ask_history)
+        else:
+            compose = self.compose_xylitol if a["toxin"] == "xylitol" else self.compose_dose
+            reply = compose(s, a, case, amended)
+            if confirming:
+                reply += (" Aun así le conecto con el veterinario de urgencias para confirmarlo. No cuelgue." if es else
+                          " I'm still connecting you to the on-call emergency vet to confirm. Please stay on the line.")
+        noted = ", ".join(n.split(" (")[0] for n in a.get("alsoReported") or [])
+        if noted:
+            reply = (f"También anoto {noted} para el veterinario. " if es else f"I'm also noting {noted} for the vet. ") + reply
+        return reply
+
+    def compose_plant(self, s: CallSession, a: dict, case: dict, amended: bool, confirming: bool) -> str:
+        """Look-alike lilies and lily of the valley: say what that plant does, never the true-lily kidney warning."""
+        es = s.is_spanish
+        pet = s.pet or {}
+        species, key, tier = a["species"], a["toxin"], tx.Tier(a["tier"])
+        amended = amended and case["revision"] > 1
+        clinic = s.recommended_clinic or {}
+        cname, dist = clinic.get("name", "the nearest ER"), clinic.get("distance_mi")
+        case_sp = spoken_case(case["caseId"])
+        bay = case["erBayCode"].replace("-", " ")
+        plant = SPOKEN_PLANT[key][es]
+        alarm = spoken_alarm(a["symptoms"], es)
+        oxalate = key in tx.OXALATE_LILIES
+        if es:
+            name = pet.get("name") or ("su perro" if species == "dog" else "su gato")
+            lead = "Gracias por revisarlo. " if amended else ""
+            if key == tx.VALLEY_LILY:
+                facts = (f"{plant} no es un lirio verdadero, pero es muy peligroso: sus glucósidos cardíacos pueden "
+                         "alterar el ritmo del corazón en perros y gatos.")
+            elif key == "peruvian_lily":
+                facts = (f"{plant} no es un lirio verdadero y no causa falla renal en los gatos. Su irritante, la "
+                         "tulipalina A, puede causar vómito o diarrea leve si come mucho.")
+            else:
+                facts = (f"{plant} no es un lirio verdadero, así que no causa falla renal. Sus cristales de oxalato de "
+                         "calcio irritan la boca y la garganta y pueden causar babeo.")
+            opened = f"Actualicé el caso {case_sp} a la revisión {case['revision']}" if amended else f"Abrí el caso {case_sp}"
+            check = ("Si pudiera ser un lirio de Pascua, tigre, asiático o de día, dígamelo ahora. "
+                     if species == "cat" else "")
+            if tier == tx.Tier.CRITICAL_ER:
+                red = f"Con {alarm}, esto es" if alarm and key != tx.VALLEY_LILY else "Esto es"
+                return (f"{lead}{facts} {red} una emergencia roja, crítica. No le provoque el vómito. {opened} con "
+                        f"prioridad uno, bahía {bay} en {cname}, y le envié los detalles. Le estoy conectando ahora con "
+                        "el veterinario de urgencias de guardia. No cuelgue.")
+            if confirming:
+                return (f"{lead}{facts} No le provoque el vómito. {opened}. Como confundirlo con un lirio verdadero "
+                        "sería peligroso, le conecto con el veterinario de urgencias para confirmar la planta. No cuelgue.")
+            if tier == tx.Tier.URGENT_ER:
+                return (f"{lead}{facts} Con {alarm}, {name} necesita ver a un veterinario de urgencias ahora. {cname} "
+                        f"está a {dist} millas y le reservé la bahía {bay}. No le provoque el vómito. {opened} y le envié "
+                        "los detalles.")
+            if tier == tx.Tier.VET_CALLBACK:
+                care = ("Enjuáguele la boca suavemente con agua y no le provoque el vómito. Necesita una revisión "
+                        "veterinaria urgente: un veterinario de guardia le llamará en 30 minutos. Vaya a urgencias de "
+                        "inmediato si se le hincha la cara o la lengua, o le cuesta respirar."
+                        if oxalate else
+                        "Como ya hay síntomas, un veterinario de guardia le llamará en 30 minutos. No le provoque el vómito.")
+                return f"{lead}{facts} {care} {check}{opened} y le envié los detalles; {cname} está a {dist} millas."
+            return (f"{lead}{facts} Es un caso para vigilar en casa: observe si hay vómito o diarrea durante un día y "
+                    f"llame a un veterinario si continúa. No le provoque el vómito. {check}{opened} y le envié una "
+                    f"tarjeta de cuidados; {cname} está a {dist} millas si algo cambia.")
+
+        name = pet.get("name") or f"your {species}"
+        cap = name[0].upper() + name[1:]
+        him = {"male": "him", "female": "her"}.get(pet.get("sex"), name)
+        lead = "Thanks for checking. " if amended else ""
+        if key == tx.VALLEY_LILY:
+            facts = (f"{plant} isn't a true lily, but it's very dangerous: its cardiac glycosides can disturb the "
+                     "heart rhythm in dogs and cats.")
+        elif key == "peruvian_lily":
+            facts = (f"{plant} is not a true lily and doesn't cause kidney failure in cats. Its irritant, tulipalin A, "
+                     "can cause mild vomiting or diarrhea if a lot is eaten.")
+        else:
+            facts = (f"{plant} is not a true lily, so it doesn't cause kidney failure. Its calcium oxalate crystals "
+                     "sting the mouth and throat and can cause drooling.")
+        opened = f"I've updated case {case_sp} to revision {case['revision']}" if amended else f"I've opened case {case_sp}"
+        check = "If it could be an Easter, tiger, Asiatic or day lily, tell me right now. " if species == "cat" else ""
+        if tier == tx.Tier.CRITICAL_ER:
+            red = f"With {alarm}, this is" if alarm and key != tx.VALLEY_LILY else "This is"
+            return (f"{lead}{facts} {red} a red, critical emergency. Do not make {him} vomit. {opened} at priority one, "
+                    f"holding bay {bay} at {cname}, and texted you the details. I'm connecting you to the on-call "
+                    "emergency vet right now. Please stay on the line.")
+        if confirming:
+            return (f"{lead}{facts} Do not make {him} vomit. {opened}. Because mistaking a true lily would be dangerous, "
+                    "I'm still connecting you to the on-call emergency vet to confirm the plant. Please stay on the line.")
+        if tier == tx.Tier.URGENT_ER:
+            return (f"{lead}{facts} With {alarm}, {name} needs to be seen at an emergency vet now. {cname} is {dist} miles "
+                    f"away, and I'm holding bay {bay}. Do not make {him} vomit. {opened} and texted you the details.")
+        if tier == tx.Tier.VET_CALLBACK:
+            care = (f"Gently rinse the mouth with water, and don't make {him} vomit. This needs an urgent vet review: an "
+                    "on-call vet should call you back within 30 minutes. Go to the ER at once if the face or tongue "
+                    "swells or breathing gets hard."
+                    if oxalate else
+                    f"Since there are already signs, an on-call vet should call you back within 30 minutes. Don't make "
+                    f"{him} vomit.")
+            return f"{lead}{facts} {care} {check}{opened} and texted you the details; {cname} is {dist} miles away."
+        return (f"{lead}{facts} {cap} can be watched at home: look for vomiting or diarrhea over the next day, and call a "
+                f"vet if it keeps up. Don't make {him} vomit. {check}{opened} and texted you a care card; {cname} is "
+                f"{dist} miles away if anything changes.")
+
+    def compose_xylitol(self, s: CallSession, a: dict, case: dict, amended: bool) -> str:
+        """Exact mg/kg and the Merck line it is measured against; dogs only."""
+        es = s.is_spanish
+        pet = s.pet or {}
+        species, tier = a["species"], tx.Tier(a["tier"])
+        clinic = s.recommended_clinic or {}
+        cname, dist = clinic.get("name", "the nearest ER"), clinic.get("distance_mi")
+        case_sp = spoken_case(case["caseId"])
+        bay = case["erBayCode"].replace("-", " ")
+        alarm = spoken_alarm(a["symptoms"], es)
+        sex = pet.get("sex")
+        dose, total, unit = a["doseMgKg"], a["totalMg"], a["unit"]
+        critical = tier == tx.Tier.CRITICAL_ER
+        if es:
+            name = pet.get("name") or ("su perro" if species == "dog" else "su gato")
+            lead = ("Entendido, eso cambia las cosas. " if critical else "Gracias por la corrección. ") if amended else ""
+            opened = f"Actualicé el caso {case_sp} a la revisión {case['revision']}" if amended else f"Abrí el caso {case_sp}"
+            transfer = "Le estoy conectando ahora con el veterinario de urgencias de guardia. No cuelgue."
+            if species == "cat":
+                facts = ("La intoxicación por xilitol solo se ha descrito en perros. El Manual Veterinario Merck dice que "
+                         "los gatos no corren riesgo de hipoglucemia ni de daño hepático.")
+                dog_check = "Si un perro pudo comer algo, es una emergencia: dígamelo ahora."
+                if critical:
+                    return (f"{lead}{facts} Pero {alarm} requiere un veterinario ya. No le provoque el vómito. {opened} "
+                            f"en {cname}. {transfer}")
+                if tier == tx.Tier.URGENT_ER:
+                    return (f"{lead}{facts} Pero con {alarm}, {name} necesita un veterinario de urgencias ahora. {cname} "
+                            f"está a {dist} millas. {dog_check} {opened} y le envié los detalles.")
+                care = ("Como hay síntomas, un veterinario de guardia le llamará en 30 minutos."
+                        if tier == tx.Tier.VET_CALLBACK else "Observe si vomita o está decaído.")
+                return (f"{lead}{facts} {care} {dog_check} {opened} y le envié una tarjeta de cuidados; {cname} está a "
+                        f"{dist} millas si algo cambia.")
+            amt = amount_phrase(a["amount"], unit, es=True)
+            if unit == "piece":
+                math = (f"{amt[0].upper() + amt[1:]} sin azúcar son unos {total:.0f} miligramos de xilitol, contando 1 gramo "
+                        "por chicle.")
+            elif unit == "mg":
+                math = f"Son {total:.0f} miligramos de xilitol."
+            else:
+                math = f"{amt[0].upper() + amt[1:]} de xilitol son {total:.0f} miligramos."
+            math += f" Para {name}, que pesa {a['weightKg']} kilos, son {dose} miligramos por kilo."
+            if dose >= 500:
+                line = "El Manual Veterinario Merck relaciona más de 100 con hipoglucemia y más de 500 con falla hepática."
+            elif dose >= 100:
+                line = ("El Manual Veterinario Merck relaciona más de 100 con una bajada peligrosa de azúcar, que puede "
+                        "empezar en 30 minutos.")
+            else:
+                close = "Está cerca" if dose >= 75 else "Está por debajo"
+                line = (f"El límite de hipoglucemia del Manual Veterinario Merck es 100 miligramos por kilo. {close}, pero "
+                        "las cantidades varían.")
+            if critical:
+                red = f"Con {alarm}, hay que tratarlo como hipoglucemia: es" if dose < 100 else "Es"
+                return (f"{lead}{math} {line} {red} una emergencia roja, crítica. No le provoque el vómito en casa. "
+                        f"{opened} con prioridad uno, bahía {bay} en {cname}, y le envié los cálculos. {transfer}")
+            if tier == tx.Tier.URGENT_ER:
+                return (f"{lead}{math} {line} Con {alarm}, hay que tratarlo como hipoglucemia: {name} necesita un "
+                        f"veterinario de urgencias ahora. {cname} está a {dist} millas y le reservé la bahía {bay}. No le "
+                        f"provoque el vómito. {opened} y le envié los cálculos.")
+            return (f"{lead}{math} {line} Un veterinario debe revisar su azúcar hoy: un veterinario de guardia le llamará "
+                    "en 30 minutos. Vaya a urgencias de inmediato si se debilita, se tambalea o tiembla, incluso dentro de "
+                    f"12 a 18 horas. No le provoque el vómito. {opened} y le envié los cálculos; {cname} está a {dist} millas.")
+
+        name = pet.get("name") or f"your {species}"
+        him = {"male": "him", "female": "her"}.get(sex, name)
+        he = {"male": "he", "female": "she"}.get(sex, name)
+        lead = ("Understood, that changes things. " if critical else "Thanks for the correction. ") if amended else ""
+        opened = f"I've updated case {case_sp} to revision {case['revision']}" if amended else f"I've opened case {case_sp}"
+        transfer = "I'm connecting you to the on-call emergency vet right now. Please stay on the line."
+        if species == "cat":
+            facts = ("Xylitol poisoning is reported only in dogs. The Merck Veterinary Manual says cats aren't at risk of "
+                     "low blood sugar or liver injury from it.")
+            dog_check = "If a dog could have had any, that is an emergency: tell me now."
+            if critical:
+                return f"{lead}{facts} But {alarm} needs a vet right now. Do not make {him} vomit. {opened}. {transfer}"
+            if tier == tx.Tier.URGENT_ER:
+                return (f"{lead}{facts} But with {alarm}, {name} needs to be seen at an emergency vet now. {cname} is "
+                        f"{dist} miles away. {dog_check} {opened} and texted you the details.")
+            care = ("Since there are already signs, an on-call vet should call you back within 30 minutes."
+                    if tier == tx.Tier.VET_CALLBACK else f"Watch {him} for vomiting or tiredness.")
+            return (f"{lead}{facts} {care} {dog_check} {opened} and texted you a care card; {cname} is {dist} miles away "
+                    "if anything changes.")
+        amt = amount_phrase(a["amount"], unit)
+        if unit == "piece":
+            math = (f"{amt[0].upper() + amt[1:]} of sugar-free gum is about {total:.0f} milligrams of xylitol, counting 1 "
+                    "gram per piece.")
+        elif unit == "mg":
+            math = f"That's {total:.0f} milligrams of xylitol."
+        else:
+            math = f"{amt[0].upper() + amt[1:]} of xylitol is {total:.0f} milligrams."
+        math += f" For {name} at {a['weightKg']} kilos, that's {dose} milligrams per kilogram."
+        if dose >= 500:
+            line = ("The Merck Veterinary Manual links more than 100 to low blood sugar and more than 500 to liver "
+                    "failure.")
+        elif dose >= 100:
+            line = ("The Merck Veterinary Manual links more than 100 to dangerous low blood sugar, which can start within "
+                    "30 minutes.")
+        else:
+            close = "That's close to it" if dose >= 75 else "That's below it"
+            line = (f"The Merck Veterinary Manual's low blood sugar line is 100 milligrams per kilogram. {close}, but "
+                    "amounts vary.")
+        if critical:
+            red = f"With {alarm}, treat this as low blood sugar: it is" if dose < 100 else "This is"
+            return (f"{lead}{math} {line} {red} a red, critical emergency. Do not make {him} vomit at home. {opened} at "
+                    f"priority one, holding bay {bay} at {cname}, and texted you the math. {transfer}")
+        if tier == tx.Tier.URGENT_ER:
+            return (f"{lead}{math} {line} With {alarm}, treat this as low blood sugar: {name} needs an emergency vet now. "
+                    f"{cname} is {dist} miles away, and I'm holding bay {bay}. Don't make {him} vomit. {opened} and texted "
+                    "the math for the triage nurse.")
+        return (f"{lead}{math} {line} A vet should check blood sugar today: an on-call vet should call you back within 30 "
+                f"minutes. Go to the ER at once if {he} gets weak, wobbly or shaky, even 12 to 18 hours from now. Don't "
+                f"make {him} vomit. {opened} and texted you the math; {cname} is {dist} miles away.")
+
+    def compose_dose(self, s: CallSession, a: dict, case: dict, amended: bool) -> str:
         es = s.is_spanish
         pet = s.pet or {}
         species = a["species"]
@@ -756,8 +1074,9 @@ class MockTriageEngine(BaseEngine):
         band = (BAND_ES if es else BAND_EN).get(a["band"], a["band"].lower())
         toxin_name = a["toxinNameEs"] if es else a["toxinName"]
 
+        dog_lily = a["toxin"] == "lilies"  # the feline lily never gets here
         if es:
-            if a["anyExposure"] and tier != tx.Tier.SAFE_MONITOR:
+            if a["anyExposure"] and tier != tx.Tier.SAFE_MONITOR and not dog_lily:
                 dose = f"Con {toxin_name} no hay una cantidad segura para {'gatos' if species == 'cat' else 'perros'}, así que la dosis no importa aquí."
             elif a["anyExposure"]:
                 dose = f"En perros, {toxin_name} solo causa malestar digestivo leve."
@@ -794,7 +1113,7 @@ class MockTriageEngine(BaseEngine):
                     f"en las próximas 6 a 12 horas. Por favor no le provoque el vómito en casa. {opened} y le envié una tarjeta "
                     f"de cuidados con la sala de urgencias 24 horas más cercana, {cname}, a {dist} millas, por si algo cambia.")
 
-        if a["anyExposure"] and tier != tx.Tier.SAFE_MONITOR:
+        if a["anyExposure"] and tier != tx.Tier.SAFE_MONITOR and not dog_lily:
             dose = f"With {toxin_name}, there is no safe amount for {'cats' if species == 'cat' else 'dogs'}, so the dose doesn't matter here."
         elif a["anyExposure"]:
             dose = f"In dogs, {toxin_name} only causes a mild stomach upset."
@@ -910,8 +1229,11 @@ Rules:
 - NEVER tell the caller to induce vomiting. Repeat contraindications from the tool result when relevant.
 - After calculating: call find_nearest_er_clinics, create_or_update_triage_case, then send_sms_care_card.
 - If the caller corrects anything (amount, symptoms), recalculate and call create_or_update_triage_case again.
-- For CRITICAL_ER, tremors/shaking, seizures, collapse, or any lily exposure in a cat, call escalate_er_vet_handoff
-  and tell the caller you are connecting them to the on-call emergency vet.
+- Only true lilies (Lilium, daylily) injure a cat's kidneys. Peace, calla and Peruvian lilies and lily of the valley
+  have their own toxin keys: use them, and never give the kidney warning for peace, calla or Peruvian lilies.
+- For xylitol, say the mg/kg and that the thresholds come from the Merck Veterinary Manual.
+- For CRITICAL_ER, tremors/shaking, seizures, collapse, or any true-lily exposure in a cat, call
+  escalate_er_vet_handoff and tell the caller you are connecting them to the on-call emergency vet.
 - Speak in short plain sentences for text-to-speech. No markdown, lists, or emoji. Under 90 words.
 - Reply in {language_name}.
 - "[caller interrupted]" marks where the caller cut you off; they did not hear the rest.

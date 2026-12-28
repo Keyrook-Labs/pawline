@@ -80,6 +80,19 @@ class Toxin:
     note: str = ""
 
 
+# Only Lilium and Hemerocallis are true lilies. Every other "lily" is scored as its own plant.
+TRUE_LILY = "lilies"
+VALLEY_LILY = "lily_of_the_valley"
+OXALATE_LILIES = ("peace_lily", "calla_lily")
+LOOKALIKE_LILIES = (*OXALATE_LILIES, "peruvian_lily")  # never kidney toxic
+PLANTS = (TRUE_LILY, VALLEY_LILY, *LOOKALIKE_LILIES)
+PLANT_UNITS = ("leaf", "flower", "petal", "pollen")
+
+
+def is_plant(toxin_key: str | None) -> bool:
+    return toxin_key in PLANTS
+
+
 def _chocolate(
     key: str, name: str, name_es: str, mg_oz: float, bar_oz: float, note: str, square_oz: float = 0.35
 ) -> Toxin:
@@ -103,6 +116,20 @@ def _chocolate(
     )
 
 
+def _plant(key: str, name: str, name_es: str, compound: str, band: Band, organ: str, note: str) -> Toxin:
+    """A dose-independent plant: contact sets the tier, so only the unit names matter."""
+    return Toxin(
+        key=key, name=name, name_es=name_es, compound=compound, mg_per_unit=dict.fromkeys(PLANT_UNITS, 0),
+        default_unit="leaf", bands={sp: (band,) for sp in ("dog", "cat")}, any_exposure={"dog": True, "cat": True},
+        organ=organ, note=note,
+    )
+
+
+_OXALATE_BAND = Band("CALCIUM OXALATE · VET REVIEW", 0, Tier.VET_CALLBACK,
+                     "drooling, pawing at the mouth, vomiting; swelling is uncommon")
+_OXALATE_NOTE = "Not a true lily: insoluble calcium oxalates irritate the mouth and do not injure the kidneys."
+
+
 TOXINS: dict[str, Toxin] = {
     "dark_chocolate": _chocolate(
         "dark_chocolate", "70% dark chocolate", "chocolate amargo al 70%", 228, 1.5,
@@ -121,19 +148,21 @@ TOXINS: dict[str, Toxin] = {
         name="xylitol (sugar-free gum)",
         name_es="xilitol (chicle sin azúcar)",
         compound="xylitol",
-        mg_per_unit={"piece": 300, "g": 1000, "tsp": 4000, "mg": 1},
+        # Gum runs about 0.22-1.0 g per piece. Counting the high end errs towards the ER.
+        mg_per_unit={"piece": 1000, "g": 1000, "tsp": 4000, "mg": 1},
         default_unit="piece",
         bands={
-            sp: (
-                Band("SUB-THRESHOLD", 0, Tier.VET_CALLBACK, "possible mild GI upset"),
-                Band("HYPOGLYCEMIA", 75, Tier.URGENT_ER, "weakness, wobbling, low blood sugar within 30-60 min"),
-                Band("HEPATIC FAILURE", 500, Tier.CRITICAL_ER, "acute liver failure, bleeding, collapse"),
-            )
-            for sp in ("dog", "cat")
+            "dog": (
+                Band("SUB-THRESHOLD", 0, Tier.VET_CALLBACK, "may be none; watch for weakness or wobbling"),
+                Band("HYPOGLYCEMIA", 100, Tier.CRITICAL_ER, "weakness, wobbling, seizures as soon as 30 min"),
+                Band("HEPATIC NECROSIS", 500, Tier.CRITICAL_ER, "low blood sugar, then liver failure in 24-48 h"),
+            ),
+            # Merck: the toxicosis is reported in dogs only, so a cat needs neither weight nor dose.
+            "cat": (Band("NOT A KNOWN CAT RISK", 0, Tier.SAFE_MONITOR, "none from xylitol itself"),),
         },
-        any_exposure={"dog": False, "cat": False},
+        any_exposure={"dog": False, "cat": True},
         organ="metabolic/hepatic",
-        note="~300 mg xylitol per piece of sugar-free gum.",
+        note="Dogs only: Merck links more than 100 mg/kg to hypoglycemia and more than 500 mg/kg to liver failure.",
     ),
     "ibuprofen": Toxin(
         key="ibuprofen",
@@ -192,6 +221,25 @@ TOXINS: dict[str, Toxin] = {
         organ="renal",
         note="Any leaf, petal, pollen or vase water is an emergency for cats.",
     ),
+    "peace_lily": _plant(
+        "peace_lily", "peace lily (Spathiphyllum)", "lirio de la paz (Spathiphyllum)",
+        "insoluble calcium oxalate crystals", _OXALATE_BAND, "oral/airway", _OXALATE_NOTE,
+    ),
+    "calla_lily": _plant(
+        "calla_lily", "calla lily (Zantedeschia)", "cala (Zantedeschia)",
+        "insoluble calcium oxalate crystals", _OXALATE_BAND, "oral/airway", _OXALATE_NOTE,
+    ),
+    "peruvian_lily": _plant(
+        "peruvian_lily", "Peruvian lily (Alstroemeria)", "lirio del Perú (Alstroemeria)", "tulipalin A",
+        Band("MILD GI ONLY", 0, Tier.SAFE_MONITOR, "mild vomiting or diarrhea after a large amount"),
+        "GI", "Not a true lily: no kidney failure in cats.",
+    ),
+    "lily_of_the_valley": _plant(
+        "lily_of_the_valley", "lily of the valley (Convallaria majalis)", "lirio de los valles (Convallaria)",
+        "cardiac glycosides",
+        Band("EMERGENCY · CARDIAC GLYCOSIDES", 0, Tier.CRITICAL_ER, "vomiting, weakness, abnormal heart rhythm"),
+        "cardiac", "Dangerous to dogs and cats: signs are expected within 2 hours.",
+    ),
     "acetaminophen": Toxin(
         key="acetaminophen",
         name="acetaminophen (Tylenol)",
@@ -230,15 +278,117 @@ FELINE_LILY_PROTOCOL = (
     "Baseline CBC, chemistry, urinalysis; renal values every 24 h for 72 h; dialysis if anuric.",
 )
 
-# Plants sold as "lilies" that are not true lilies but are dangerous through other toxins (heart, multi-organ).
-# They must never be scored by the true-lily rule, which calls a lily in a dog "safe to monitor".
-LOOKALIKE_LILY_RE = re.compile(
-    r"lil(?:y|ies)[\s-]+of[\s-]+the[\s-]+valley|lirios? de los valles|gloriosa(?:\s+lil(?:y|ies))?|"
-    r"(?:flame|glory)\s+lil(?:y|ies)",
-    re.IGNORECASE,
+# ---------------------------------------------------------------- look-alike lilies and xylitol
+_MERCK_PLANTS = "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals"
+_FDA_LILIES = "U.S. FDA: Lovely Lilies and Curious Cats"
+_OXALATE_SOURCES = (
+    f"{_MERCK_PLANTS} (insoluble calcium oxalates; no renal injury).",
+    f"{_FDA_LILIES} (peace and calla lilies are not true lilies).",
+)
+_PLANT_SOURCES: dict[str, tuple[str, ...]] = {
+    "peace_lily": _OXALATE_SOURCES,
+    "calla_lily": _OXALATE_SOURCES,
+    # Neither Merck nor the FDA names tulipalin A, so it carries its own reference.
+    "peruvian_lily": (
+        f"{_FDA_LILIES} (mild stomach upset after large amounts; no kidney failure).",
+        f"{_MERCK_PLANTS} (Alstroemeria is not a true lily).",
+        "Tulipalin A in Peruvian lily: PubMed 36446113 (a human dermatology review).",
+    ),
+    "lily_of_the_valley": (
+        f"{_MERCK_PLANTS} (Convallaria majalis, cardiac glycosides).",
+        f"{_FDA_LILIES} (very dangerous to cats and dogs).",
+    ),
+}
+_MERCK_XYLITOL = "Merck Veterinary Manual: Xylitol Toxicosis in Dogs"
+XYLITOL_SOURCES = (
+    f"{_MERCK_XYLITOL} (>100 mg/kg hypoglycemia, >500 mg/kg liver injury).",
+    "U.S. FDA: Paws Off Xylitol (also sold as birch sugar).",
+)
+XYLITOL_CAT_SOURCES = (f"{_MERCK_XYLITOL} (reported in dogs only; cats are not at risk).",)
+XYLITOL_ASSUMPTION = "Assumes 1 g xylitol per piece, the high end of 0.22–1.0 g. Check the pack."
+
+OXALATE_PROTOCOL = (
+    "Remove plant pieces; rinse or wipe out the mouth (calcium-containing dairy helps clear crystals).",
+    "Watch the airway: oxygen and airway support if the larynx swells.",
+    "Supportive care. No renal protocol: insoluble oxalates do not injure the kidneys.",
+)
+PERUVIAN_PROTOCOL = (
+    "Supportive care only: antiemetic and a bland diet if vomiting persists.",
+    "No kidney protocol: not a true lily. Confirm the plant.",
+)
+CARDIAC_PROTOCOL = (
+    "If no signs yet: vet-induced emesis and activated charcoal with cathartic; charcoal alone every 6–8 h, 3 doses.",
+    "Monitor heart rhythm and potassium closely; IV fluids for circulation.",
+    "Digoxin-specific Fab is the antidote; atropine for bradycardia, lidocaine for arrhythmias.",
+)
+XYLITOL_PROTOCOL = (
+    "Hospitalize: blood glucose now, then every 1–2 h for at least 12 h; IV dextrose as needed.",
+    "Vet-induced emesis only while clinically normal; activated charcoal does not bind xylitol.",
+    "Liver enzymes every 24 h for at least 72 h.",
+)
+XYLITOL_HEPATIC_PROTOCOL = (
+    "500 mg/kg or more: IV dextrose even if normoglycemic; baseline liver enzymes; consider hepatoprotectants.",
 )
 
-# Spoken/typed aliases, longest first so "dark chocolate" wins over "chocolate".
+
+def er_protocol(toxin_key: str, species: str, dose: float | None) -> tuple[str, ...]:
+    if toxin_key == TRUE_LILY:
+        return FELINE_LILY_PROTOCOL if species == "cat" else ()
+    if toxin_key == VALLEY_LILY:
+        return CARDIAC_PROTOCOL
+    if toxin_key in OXALATE_LILIES:
+        return OXALATE_PROTOCOL
+    if toxin_key == "peruvian_lily":
+        return PERUVIAN_PROTOCOL
+    if toxin_key == "xylitol" and dose is not None and dose >= 100:
+        return XYLITOL_PROTOCOL + (XYLITOL_HEPATIC_PROTOCOL if dose >= 500 else ())
+    return ()
+
+
+def er_sources(toxin_key: str, species: str) -> tuple[str, ...]:
+    if toxin_key == TRUE_LILY:
+        return FELINE_LILY_SOURCES if species == "cat" else ()
+    if toxin_key == "xylitol":
+        return XYLITOL_SOURCES if species == "dog" else XYLITOL_CAT_SOURCES
+    return _PLANT_SOURCES.get(toxin_key, ())
+
+
+# ---------------------------------------------------------------- what did the caller name?
+# Plants that get called "lily", most specific first. Each match is consumed, so "peace lily" is never also a true lily.
+PLANT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (key, re.compile(pattern)) for key, pattern in (
+        (VALLEY_LILY, r"lil(?:y|ies)[\s-]+of[\s-]+the[\s-]+valley|convallaria|lirios? de los valles|muguetes?"),
+        ("peace_lily", r"peace[\s-]*lil(?:y|ies)|spathiphyllum|lirios? de (?:la )?paz|espatifil[oa]s?|cuna de mois[eé]s"),
+        ("calla_lily", r"(?:calla|arum)[\s-]*lil(?:y|ies)|zantedeschia|\bcallas?\b|lirios? (?:cala|de agua)|\bcalas?\b|"
+                       r"\balcatraz(?:es)?\b"),
+        ("peruvian_lily", r"peruvian[\s-]*lil(?:y|ies)|al?stro?e?m[ae]rias?|inca[\s-]*lil(?:y|ies)|lil(?:y|ies) of the incas|"
+                          r"(?:lirios?|azucenas?) (?:peruan[oa]s?|del per[uú])|astromelias?"),
+        (TRUE_LILY, r"(?:(?:easter|tiger|asiatic|oriental|stargazer)[\s-]+)?(?:day[\s-]*)?(?:lily|lilies)|"
+                    r"\bstargazers?\b|lilium|hemerocallis|lirios?|azucenas?"),
+    )
+)
+
+# Gloriosa and flame lilies poison many organs and aren't in the calculator: they go straight to a vet.
+FLAME_LILY_RE = re.compile(r"gloriosa(?:\s+lil(?:y|ies))?|(?:flame|glory)\s+lil(?:y|ies)", re.IGNORECASE)
+
+# "My dog Lily" is a name, not a plant ("...on my cat lily pollen" still is one).
+PET_NAMED_LILY_RE = re.compile(
+    r"\b(my|our|mi) (dog|cat|puppy|kitten|kitty|perr[oa]|gat[oa]|perrit[oa]|gatit[oa]) lily\b"
+    r"(?![\s-]*(?:of|pollen|petals?|lea(?:f|ves)|flowers?|vase|plants?|bouquet))"
+)
+
+# Only a denial of the plant itself ("not a peace lily") removes it. "She didn't eat the lily, just licked the
+# pollen" is still a lily exposure.
+DENIED_RE = re.compile(
+    r"(?:\bnot|\bisn'?t|\bwasn'?t|\baren'?t|\b(?:there(?:'s| is| was| are)|we have|have|has) no|"
+    r"\b(?:don'?t|doesn'?t|do not) have|\bno (?:es|era|son|tenemos))\s+"
+    r"(?:(?:a|an|the|true|real|actual|actually|really|any|un|una|el|la|los|las)\s+)*$"
+)
+
+# Whole word only: "pale gums" and "her gum line" are anatomy, not chewing gum.
+GUM_RE = re.compile(r"\b(?:chewing |bubble[\s-]?)?gum\b(?![\s-]*line)")
+
+# Spoken/typed aliases of everything that isn't a plant, longest first so "dark chocolate" wins over "chocolate".
 TOXIN_ALIASES: list[tuple[str, str]] = sorted(
     [
         ("dark chocolate", "dark_chocolate"), ("70%", "dark_chocolate"), ("chocolate amargo", "dark_chocolate"),
@@ -247,28 +397,57 @@ TOXIN_ALIASES: list[tuple[str, str]] = sorted(
         ("baker's chocolate", "baking_chocolate"), ("unsweetened chocolate", "baking_chocolate"),
         ("chocolate para hornear", "baking_chocolate"), ("chocolate", "dark_chocolate"),
         ("xylitol", "xylitol"), ("xilitol", "xylitol"), ("sugar-free gum", "xylitol"),
-        ("sugar free gum", "xylitol"), ("gum", "xylitol"), ("chicle", "xylitol"),
+        ("sugar free gum", "xylitol"), ("sugarless gum", "xylitol"), ("gum", "xylitol"), ("chicle", "xylitol"),
+        ("birch sugar", "xylitol"), ("wood sugar", "xylitol"), ("azúcar de abedul", "xylitol"),
         ("ibuprofen", "ibuprofen"), ("ibuprofeno", "ibuprofen"), ("advil", "ibuprofen"), ("motrin", "ibuprofen"),
         ("grape", "grapes_raisins"), ("raisin", "grapes_raisins"), ("uva", "grapes_raisins"), ("pasas", "grapes_raisins"),
-        ("lily", "lilies"), ("lilies", "lilies"), ("lirio", "lilies"), ("azucena", "lilies"),
         ("acetaminophen", "acetaminophen"), ("tylenol", "acetaminophen"), ("paracetamol", "acetaminophen"),
         ("acetaminofén", "acetaminophen"), ("acetaminofen", "acetaminophen"),
     ],
     key=lambda pair: -len(pair[0]),
 )
 
+# Which named exposure sets the case, most dangerous first. ``None`` stands for the non-plant toxin.
+SEVERITY: dict[str, tuple[str | None, ...]] = {
+    "cat": (VALLEY_LILY, TRUE_LILY, None, *LOOKALIKE_LILIES),
+    "dog": (VALLEY_LILY, None, *OXALATE_LILIES, TRUE_LILY, "peruvian_lily"),
+}
+
 CRITICAL_SIGNS = {"tremors", "seizure", "collapse", "unconscious", "difficulty breathing", "pale gums"}
 URGENT_SIGNS = {"racing heart", "vomiting blood", "wobbling", "lethargy", "facial swelling"}
-MILD_SIGNS = {"vomiting", "diarrhea", "drooling", "restlessness"}
-NO_EMESIS_SIGNS = {"seizure", "collapse", "unconscious", "difficulty breathing", "tremors", "lethargy"}
+MILD_SIGNS = {"vomiting", "diarrhea", "drooling", "restlessness", "mouth pain"}
+NO_EMESIS_SIGNS = {"seizure", "collapse", "unconscious", "difficulty breathing", "tremors", "lethargy", "wobbling"}
 
 
-def resolve_toxin(text: str) -> str | None:
-    low = LOOKALIKE_LILY_RE.sub(" ", text.lower())
-    for alias, key in TOXIN_ALIASES:
-        if alias in low:
+def find_toxins(text: str) -> tuple[list[str], list[str], str | None]:
+    """(plants named, plants denied, the non-plant toxin named)."""
+    low = PET_NAMED_LILY_RE.sub(r"\1 \2", text.lower())
+    low = FLAME_LILY_RE.sub(" ", low)
+    named: list[str] = []
+    denied: list[str] = []
+    for key, pattern in PLANT_PATTERNS:
+        for m in pattern.finditer(low):
+            (denied if DENIED_RE.search(low[: m.start()]) else named).append(key)
+        low = pattern.sub(lambda m: " " * len(m.group()), low)
+    other = next((k for alias, k in TOXIN_ALIASES if (GUM_RE.search(low) if alias == "gum" else alias in low)), None)
+    return list(dict.fromkeys(named)), list(dict.fromkeys(denied)), other
+
+
+def primary_toxin(plants: Iterable[str], other: str | None, species: str | None) -> str | None:
+    """The exposure to score. An unknown species is treated as a cat until the caller says otherwise."""
+    named = set(plants)
+    for key in SEVERITY[normalize_species(species) or "cat"]:
+        if key is None:
+            if other:
+                return other
+        elif key in named:
             return key
     return None
+
+
+def resolve_toxin(text: str, species: str | None = None) -> str | None:
+    plants, _, other = find_toxins(text)
+    return primary_toxin(plants, other, species)
 
 
 def is_dose_independent(toxin_key: str | None, species: str | None) -> bool:
@@ -309,7 +488,7 @@ def symptom_floor(symptoms: Iterable[str]) -> Tier:
 
 
 def emesis_guidance(
-    species: str, minutes_since: float | None, symptoms: Iterable[str], caustic: bool
+    species: str, minutes_since: float | None, symptoms: Iterable[str], caustic: bool, extra: Iterable[str] = ()
 ) -> dict:
     """Decontamination advice. The agent NEVER tells a caller to induce vomiting."""
     contraindications: list[str] = []
@@ -320,6 +499,7 @@ def emesis_guidance(
         contraindications.append("Caustic or corrosive substance: vomiting burns the esophagus a second time.")
     if s & NO_EMESIS_SIGNS:
         contraindications.append("Pet is shaking, seizing, weak or not fully alert: high aspiration risk.")
+    contraindications.extend(extra)
     if species == "cat":
         contraindications.append("Hydrogen peroxide is unsafe for cats; never give it at home.")
     remaining = None
@@ -340,12 +520,22 @@ def emesis_guidance(
     }
 
 
+def _plant_contraindications(toxin_key: str, species: str, symptoms: list[str]) -> list[str]:
+    if toxin_key in OXALATE_LILIES:
+        return ["Calcium oxalate crystals: vomiting drags them over the mouth and throat again."]
+    if symptoms and (toxin_key == VALLEY_LILY or (toxin_key == "xylitol" and species == "dog")):
+        return ["Signs already present: vomiting is only induced in a pet that is still clinically normal."]
+    return []
+
+
 DONT_EN_ROUTE = [
     "Do not induce vomiting unless a vet tells you to.",
     "No food, milk, oil or human medicine.",
     "Bring the wrapper or packaging.",
 ]
 CAT_NO_EMESIS = "Do not make your cat vomit at home: no peroxide, salt or fingers down the throat."
+LEAVE_NOW = "Leave for the emergency vet now."
+NO_HOME_REMEDY = "No food, milk, oil or human medicine."
 
 
 def owner_checklist(toxin_key: str, species: str, tier: Tier, symptoms: Iterable[str]) -> dict[str, list[str]]:
@@ -353,11 +543,10 @@ def owner_checklist(toxin_key: str, species: str, tier: Tier, symptoms: Iterable
     go_now = TIER_RANK[tier] >= TIER_RANK[Tier.URGENT_ER]
     no_emesis = CAT_NO_EMESIS if species == "cat" else DONT_EN_ROUTE[0]
     aspiration = ["Don't force water or anything into a weak or shaking pet."] if set(symptoms) & NO_EMESIS_SIGNS else []
-    item = "the plant or a photo of it" if toxin_key == "lilies" else "the wrapper or packaging"
-    if toxin_key == "lilies" and species == "cat":
+    if toxin_key == TRUE_LILY and species == "cat":
         return {
             "do": [
-                "Leave for the emergency vet now.",
+                LEAVE_NOW,
                 "Bring the lily, the vase or a photo of it.",
                 "Wipe visible pollen off the fur without delaying.",
                 "Tell the ER every contact and when.",
@@ -369,14 +558,79 @@ def owner_checklist(toxin_key: str, species: str, tier: Tier, symptoms: Iterable
                 *aspiration,
             ],
         }
+    if toxin_key == VALLEY_LILY:
+        return {
+            "do": [
+                LEAVE_NOW,
+                "Bring the plant, the vase or a photo of it.",
+                "Tell the ER when it was chewed and any new signs.",
+                "Keep your pet quiet on the way.",
+            ],
+            "dont": [
+                f"Don't make your {species} vomit at home.",
+                "Don't wait for symptoms: heart rhythm can change fast.",
+                "No food, milk, oil or any medicine.",
+                *aspiration,
+            ],
+        }
+    if toxin_key in OXALATE_LILIES:
+        return {
+            "do": [
+                LEAVE_NOW if go_now else "Get an urgent vet review today.",
+                "Gently rinse or wipe the mouth with water, if your pet lets you.",
+                "Go to the ER at once if the face or tongue swells or breathing is hard.",
+                "Keep the plant tag and put the plant out of reach.",
+            ],
+            "dont": [
+                f"Don't make your {species} vomit: the crystals would sting again.",
+                "Don't squirt water down the throat.",
+                NO_HOME_REMEDY,
+                *aspiration,
+            ],
+        }
+    if toxin_key == "peruvian_lily":
+        return {
+            "do": [
+                LEAVE_NOW if go_now else "Watch for vomiting or diarrhea for 24 hours.",
+                "Call a vet if vomiting keeps up.",
+                "Check the tag: an Easter, tiger, Asiatic or day lily is an emergency for cats.",
+                "Put the plant out of reach.",
+            ],
+            "dont": [no_emesis, NO_HOME_REMEDY, *aspiration],
+        }
+    if toxin_key == "xylitol" and species == "cat":
+        return {
+            "do": [
+                LEAVE_NOW if go_now else "Watch for vomiting or tiredness.",
+                "If a dog could have had any, get the dog to an ER now.",
+                "Keep the pack and put the rest out of reach.",
+            ],
+            "dont": [no_emesis, NO_HOME_REMEDY, *aspiration],
+        }
+    if toxin_key == "xylitol":
+        return {
+            "do": [
+                LEAVE_NOW if go_now else "Have a vet check blood sugar today.",
+                "Bring the gum pack or product label." if go_now else "Watch for weakness or wobbling for 18 hours.",
+                "Tell the vet it is xylitol (birch sugar), how much and when.",
+                "Put the rest out of reach.",
+            ],
+            "dont": [
+                no_emesis,
+                "Don't wait for symptoms: blood sugar can drop fast.",
+                "No food, syrup or medicine unless a vet tells you to.",
+                *aspiration,
+            ],
+        }
+    item = "the plant or a photo of it" if toxin_key == TRUE_LILY else "the wrapper or packaging"
     return {
         "do": [
-            "Leave for the emergency vet now." if go_now else "Watch for vomiting, restlessness or weakness.",
+            LEAVE_NOW if go_now else "Watch for vomiting, restlessness or weakness.",
             f"{'Bring' if go_now else 'Keep'} {item}.",
             "Note when it was eaten and any new signs.",
             "Put the rest of it out of reach.",
         ],
-        "dont": [no_emesis, "No food, milk, oil or human medicine.", *aspiration],
+        "dont": [no_emesis, NO_HOME_REMEDY, *aspiration],
     }
 
 
@@ -390,10 +644,12 @@ def assess(
     symptoms: Iterable[str] = (),
     caustic: bool = False,
     parts: Iterable[str] = (),
+    also: Iterable[str] = (),
 ) -> dict:
     """Score one exposure. Dose-independent toxins need neither weight nor amount and report no mg/kg.
 
-    ``parts`` are the routes of a lily exposure (petal, pollen, vase water...).
+    ``parts`` are the routes of a plant exposure (petal, pollen, vase water...). ``also`` are other exposures the
+    caller named: they are flagged for the vet, and a second plant can only raise the tier.
     """
     if toxin_key not in TOXINS:
         raise ValueError(f"unknown toxin '{toxin_key}'")
@@ -414,7 +670,8 @@ def assess(
     symptoms = sorted(set(symptoms))
     # A model may send one route as a bare string; anything that isn't a known route is dropped.
     parts = [parts] if isinstance(parts, str) else list(parts)
-    parts = [p for p in dict.fromkeys(parts) if p in LILY_ROUTES] if toxin_key == "lilies" else []
+    parts = [p for p in dict.fromkeys(parts) if p in LILY_ROUTES] if is_plant(toxin_key) else []
+    also = [k for k in dict.fromkeys(also) if k in TOXINS and k != toxin_key]
 
     bands = tox.bands[sp]
     if independent:
@@ -429,28 +686,42 @@ def assess(
         dose = total_mg / weight_kg
         amount_text = format_amount(amount, unit)
         formula = f"{amount_text} × {tox.mg_per_unit[unit]:g} mg = {total_mg:.0f} mg ÷ {weight_kg:.2f} kg"
-        band = _band_for(bands, dose)
+        band = _band_for(bands, round(dose, 1))  # the tier always matches the figure that is shown
     dose_tier = band.tier
     floor = symptom_floor(symptoms)
-    tier = max_tier(dose_tier, floor)
+    also_tier = max_tier(Tier.SAFE_MONITOR, *(TOXINS[k].bands[sp][0].tier for k in also if is_plant(k)))
+    tier = max_tier(dose_tier, floor, also_tier)
     escalated_by_symptoms = TIER_RANK[floor] > TIER_RANK[dose_tier]
 
-    next_threshold = None if dose is None else next((b.start for b in bands if b.start > dose), None)
+    next_threshold = None if dose is None else next((b.start for b in bands if b.start > round(dose, 1)), None)
     scale_max = max(b.start for b in bands) * 1.5 if len(bands) > 1 else 1.0
-    feline_lily = toxin_key == "lilies" and sp == "cat"
+
+    # A cat that also touched a true lily gets the kidney protocol, whatever else set the case.
+    also_lily = sp == "cat" and TRUE_LILY in also
+    protocol = er_protocol(toxin_key, sp, None if dose is None else round(dose, 1))
+    sources = er_sources(toxin_key, sp)
+    if also_lily:
+        protocol += FELINE_LILY_PROTOCOL
+        sources += tuple(s for s in FELINE_LILY_SOURCES if s not in sources)
+
+    # Sweetener from a spoon or a lab label isn't gum.
+    loose_xylitol = toxin_key == "xylitol" and unit != "piece"
 
     dont = list(DONT_EN_ROUTE)
     if sp == "cat":
         dont[0] = CAT_NO_EMESIS
-    em = emesis_guidance(sp, minutes_since, symptoms, caustic or tox.caustic)
+    if is_plant(toxin_key):
+        dont[2] = "Bring the plant or a photo of it."
+    em = emesis_guidance(sp, minutes_since, symptoms, caustic or tox.caustic,
+                         _plant_contraindications(toxin_key, sp, symptoms))
     for c in em["contraindications"]:
         if c not in dont:
             dont.append(c)
 
     return {
         "toxin": tox.key,
-        "toxinName": tox.name,
-        "toxinNameEs": tox.name_es,
+        "toxinName": "xylitol (birch sugar)" if loose_xylitol else tox.name,
+        "toxinNameEs": "xilitol (azúcar de abedul)" if loose_xylitol else tox.name_es,
         "compound": tox.compound,
         "species": sp,
         "weightKg": None if weight_kg is None else round(weight_kg, 2),
@@ -459,10 +730,12 @@ def assess(
         "unit": unit if amount is not None else None,
         "amountText": amount_text,
         "exposureParts": parts,
+        "alsoReported": [TOXINS[k].name for k in also],
         "mgPerUnit": None if independent else round(tox.mg_per_unit[unit], 2),
         "totalMg": None if total_mg is None else round(total_mg, 1),
         "doseMgKg": None if dose is None else round(dose, 1),
         "formula": formula,
+        "assumption": XYLITOL_ASSUMPTION if toxin_key == "xylitol" and unit == "piece" and dose is not None else "",
         "anyExposure": independent,
         "band": band.label,
         "expectedSigns": band.signs,
@@ -476,13 +749,13 @@ def assess(
         "bands": [{"label": b.label, "start": b.start, "tier": b.tier.value} for b in bands],
         "scaleMax": scale_max,
         "organ": tox.organ,
-        "needsDialysis": tox.organ == "renal" and TIER_RANK[tier] >= TIER_RANK[Tier.URGENT_ER],
+        "needsDialysis": (tox.organ == "renal" or also_lily) and TIER_RANK[tier] >= TIER_RANK[Tier.URGENT_ER],
         "minutesSinceIngestion": minutes_since,
         "emesis": em,
         "doNot": dont,
         "checklist": owner_checklist(toxin_key, sp, tier, symptoms),
-        "erProtocol": list(FELINE_LILY_PROTOCOL) if feline_lily else [],
-        "sources": list(FELINE_LILY_SOURCES) if feline_lily else [],
+        "erProtocol": list(protocol),
+        "sources": list(sources),
         "note": tox.note,
         "disclaimer": DISCLAIMER,
     }

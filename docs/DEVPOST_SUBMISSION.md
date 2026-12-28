@@ -13,8 +13,10 @@ version of the same problem: a few grains of lily pollen can destroy their kidne
 ## What it does
 
 Pawline answers a phone number through Twilio ConversationRelay. It verifies the pet with a keypad PIN (even while it
-is still talking), asks only for missing facts, and runs a deterministic toxicology engine for 8 common household toxins
-in dogs and cats. It tells the owner the dose, the tier (`SAFE_MONITOR`, `VET_CALLBACK`, `URGENT_ER`, `CRITICAL_ER`) and
+is still talking), asks only for missing facts, and runs a deterministic toxicology engine for 12 modeled household toxins
+in dogs and cats (including chocolate, dog xylitol/birch sugar, ibuprofen, acetaminophen, grapes/raisins, and explicit
+separation of true nephrotoxic *Lilium/Hemerocallis* lilies from calcium-oxalate Peace/Calla lilies, mild-GI Peruvian
+lilies, and cardiac-glycoside Lily of the Valley). It tells the owner the dose, the tier (`SAFE_MONITOR`, `VET_CALLBACK`, `URGENT_ER`, `CRITICAL_ER`) and
 what not to do, opens a triage case holding an ER intake bay, and texts a care card the ER nurse can read at the door.
 
 When the panicked owner interrupts with a correction, Pawline rolls back the speech the caller never heard, recalculates,
@@ -51,9 +53,10 @@ unsaved session, so they never touch real cases.
 - **Console:** React 19 + TypeScript + Vite. A bespoke SVG threshold meter with the Rev 1 → Rev 2 jump, an ER bay map,
   triage chart with revision diff, SMS, SBAR and whisper cards, a bilingual transcript with struck-through rolled-back
   speech, a protocol inspector showing every relay frame, and quiet WebAudio line tones (never OS speech).
-- **Tests:** 152 pytest tests (dose maths, feline lily routes, species guard, no-home-emesis rule, TwiML, HMAC, PIN
-  lockout, barge-in, handoff, silence fallback, Spanish, both replays) and 142 Vitest tests (replay parity, SBAR and intake
-  sheet, journey steps, tone gating, DTMF, speech slicing, meter projection, diff parsing, CSS hygiene). The web tests
+- **Tests:** 169 pytest tests (dose maths, true vs false lily separation, dog xylitol/birch sugar, species guard,
+  no-home-emesis rule, server-redacted audit JSON export, TwiML, HMAC, PIN lockout, barge-in, handoff, silence fallback,
+  Spanish, both replays) and 146 Vitest tests (replay parity, SBAR and intake sheet, audit export client, journey steps,
+  tone gating, DTMF, speech slicing, meter projection, diff parsing, CSS hygiene) — **315 tests total**. The web tests
   format a fixture that a backend test checks against the live engine.
 
 ## Challenges

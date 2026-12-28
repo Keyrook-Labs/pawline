@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { downloadAuditLog } from "../lib/auditExport";
 import type { Frame } from "../lib/types";
 
 interface Props {
@@ -39,6 +40,17 @@ export function frameSummary(f: Frame): string {
 export function Inspector(p: Props) {
   const [to, setTo] = useState("");
   const [dialMsg, setDialMsg] = useState<string | null>(null);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const exportAudit = async () => {
+    if (!p.sessionId) return;
+    setExportMsg("Exporting…");
+    try {
+      const res = await downloadAuditLog(p.sessionId, p.consoleKey);
+      setExportMsg(res.ok ? `Saved ${res.filename} (PINs redacted)` : (res.error ?? "Export failed"));
+    } catch (e) {
+      setExportMsg(String(e));
+    }
+  };
   const dial = async () => {
     setDialMsg("Dialing…");
     try {
@@ -67,7 +79,13 @@ export function Inspector(p: Props) {
         </button>
       </header>
       <div className="drawer-section">
-        <div className="k">ConversationRelay frames</div>
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+          <div className="k" style={{ margin: 0 }}>ConversationRelay frames</div>
+          <button className="btn btn-soft" onClick={exportAudit} disabled={!p.sessionId}>
+            Export Audit Log (.json)
+          </button>
+        </div>
+        {exportMsg && <p className="notice mono">{exportMsg}</p>}
         <ol className="frames mono">
           {p.frames.length === 0 && <li className="muted">No frames yet.</li>}
           {[...p.frames].reverse().map((f, i) => (

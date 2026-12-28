@@ -22,7 +22,21 @@ A receptionist can't do `mg/kg` toxicology in their head, and a generic chatbot 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
 
-## What's new in v2.2
+## What's new in v2.3
+
+- **False-lily clinical separation (Merck Vet Manual & U.S. FDA):** Only true *Lilium* / *Hemerocallis* lilies trigger
+  feline acute kidney injury (`CRITICAL_ER`). **Peace lily (*Spathiphyllum*)** and **Calla lily (*Zantedeschia*)** now
+  route as insoluble calcium oxalate oral irritants (`VET_CALLBACK`, no home emesis), **Peruvian lily (*Alstroemeria*)**
+  routes as mild GI (`SAFE_MONITOR`), and **Lily of the valley (*Convallaria majalis*)** is a first-class `CRITICAL_ER`
+  cardiac-glycoside emergency for both dogs and cats.
+- **Weight-adjusted dog xylitol (*birch sugar* / sugar-free gum):** Aligned with Merck Veterinary Manual thresholds in
+  dogs (`1.0 g` per piece high-end estimate; `≥100 mg/kg` acute hypoglycemia `CRITICAL_ER`, `≥500 mg/kg` hepatic necrosis
+  `CRITICAL_ER`, and cat species guard noting toxicosis is reported in dogs only).
+- **Redacted Wire & Audit Log export (`Export Audit Log (.json)`):** Download the live ConversationRelay frame log,
+  tool latencies, revision history, and SBAR metadata directly from the Protocol Inspector (`GET /api/sessions/{id}/audit`).
+  Redaction runs server-side (`server/audit.py`), masking DTMF digits, spoken PINs, phone numbers, and account tokens.
+
+## What's in v2.2
 
 - **A second real case: Mochi, cat, Easter lily (`?demo=2`).** Any true-lily contact in a cat is `CRITICAL_ER` on the
   first report: petal, leaf, pollen or vase water, at any weight, with no `mg/kg` shown because there is no safe dose.
@@ -94,7 +108,7 @@ that same page on Letter or A4. A long call shrinks the type, and condenses a lo
 
 Sources, as cited on the sheet:
 
-- Chocolate thresholds match the Merck Veterinary Manual. Pawline's xylitol, ibuprofen and acetaminophen cut-offs are
+- Chocolate and dog xylitol thresholds match the Merck Veterinary Manual. Pawline's ibuprofen and acetaminophen cut-offs are
   more conservative than Merck's figures, and the brief says so.
 - Feline true lilies: the Merck Veterinary Manual covers nephrotoxicity of *Lilium* and *Hemerocallis*, decontamination
   and IV fluids at 2–3× maintenance for 48–72 hours
@@ -116,7 +130,8 @@ and Twilio credentials, point your number's voice webhook at `POST {PUBLIC_BASE_
 
 | Piece | Where | Notes |
 |---|---|---|
-| Toxicology engine | `server/toxicology.py` | 8 toxins × dog/cat, `total_mg / weight_kg`, 4 tiers, symptom floors, emesis contraindications, feline lily protocol and owner checklist |
+| Toxicology engine | `server/toxicology.py` | 12 toxins × dog/cat, `total_mg / weight_kg`, 4 tiers, symptom floors, emesis contraindications, true vs false lily split, dog xylitol, and owner checklist |
+| Audit export | `server/audit.py` | Server-side redacted `pawline.audit/v1` JSON export (`GET /api/sessions/{id}/audit`) masking PINs, phones & tokens |
 | Tools | `server/tools.py` | 6 audited tools, SQLite audit rows with latency, Rev diffs, SMS, whisper script |
 | Engines | `server/llm.py` | `mock` (default, offline), `anthropic` (`claude-haiku-4-5`), `openai` (`gpt-4.1-mini`), per-turn fallback |
 | Relay + API | `server/main.py` | TwiML, `/ws/relay`, `/ws/console/{id}` + `live`, token, outbound, sessions, isolated replays |
@@ -124,21 +139,24 @@ and Twilio credentials, point your number's voice webhook at `POST {PUBLIC_BASE_
 | Console | `web/src` | React 19 + TS + Vite, journey bar, case switcher, dose meter, ER bay map, chart + diff, SMS + SBAR + whisper cards, ER intake sheet, transcript |
 | Replay, SBAR, journey, tones | `web/src/lib` | `demo.ts` two guided replays, `sbar.ts` pure formatter, `journey.ts` step logic, `foley.ts` WebAudio cues |
 
-### The 8 toxins
+### The 12 modeled toxins
 
 | Key | Content | Dog thresholds | Cat |
 |---|---|---|---|
 | `dark_chocolate` | 228 mg/oz theobromine, 1.5 oz bar | mild ≥20, cardiac ≥40, seizure ≥60 mg/kg | same |
 | `milk_chocolate` | 58 mg/oz | same bands | same |
 | `baking_chocolate` | 390 mg/oz | same bands | same |
-| `xylitol` | 300 mg/piece gum | hypoglycemia ≥75, hepatic ≥500 mg/kg | same |
+| `xylitol` | 1000 mg/piece gum (`birch sugar`) | hypoglycemia ≥100, hepatic ≥500 mg/kg (`CRITICAL_ER`) | reported in dogs only → `SAFE_MONITOR` |
 | `ibuprofen` | 200 mg/tablet | GI ≥50, renal ≥100, CNS ≥175 mg/kg | half the thresholds |
 | `grapes_raisins` | dose-independent | any ingestion → `URGENT_ER`, dialysis center | `VET_CALLBACK` |
-| `lilies` (true lilies only) | dose-independent | mild GI only → `SAFE_MONITOR` | any petal, leaf, pollen or vase water → `CRITICAL_ER`, no weight needed |
+| `lilies` (true *Lilium* / *Hemerocallis*) | dose-independent | mild GI only → `SAFE_MONITOR` | any petal, leaf, pollen or vase water → `CRITICAL_ER`, no weight needed |
+| `peace_lily` (*Spathiphyllum*) | insoluble calcium oxalates | oral irritation → `VET_CALLBACK` (not kidney toxic) | same |
+| `calla_lily` (*Zantedeschia*) | insoluble calcium oxalates | oral irritation → `VET_CALLBACK` (not kidney toxic) | same |
+| `peruvian_lily` (*Alstroemeria*) | tulipalin A | mild GI → `SAFE_MONITOR` (not a true lily) | same |
+| `lily_of_the_valley` (*Convallaria*) | cardiac glycosides | `CRITICAL_ER` cardiac risk | `CRITICAL_ER` cardiac risk |
 | `acetaminophen` | 325 / 500 mg tablet | ≥75 mg/kg → `CRITICAL_ER` | any dose `URGENT_ER`, ≥10 mg/kg `CRITICAL_ER` |
 
-Tremors, seizures, collapse or breathing trouble raise the tier to `CRITICAL_ER` regardless of dose. Other look-alikes
-such as peace, calla and Peruvian lilies still match the lily rule, which over-triages them in cats.
+Tremors, seizures, collapse or breathing trouble raise the tier to `CRITICAL_ER` regardless of dose.
 
 ### Demo pet records
 
@@ -152,8 +170,8 @@ Five wrong PINs lock entry for 60 s (per caller number on real calls). Unverifie
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                        # 152 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 142 Vitest tests
+.venv/bin/pytest -q                                        # 169 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 146 Vitest tests
 .venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome: both replays, both ER sheets
 ```
 

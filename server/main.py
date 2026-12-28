@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
+from .audit import build_audit
 from .config import Settings, load_settings
 from .db import Database
 from .llm import AgentTurn, BaseEngine, make_engine
@@ -430,14 +431,25 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         sid = await asyncio.to_thread(_dial)
         return {"ok": True, "callSid": sid}
 
-    @app.get("/api/sessions/{session_id}")
-    def get_session(session_id: str, request: Request) -> dict:
+    def readable_session(session_id: str, request: Request) -> CallSession:
         if needs_key(session_id) and not console_key_ok(request.headers.get("x-console-api-key")):
             raise HTTPException(status_code=401, detail="console API key required")
         s = registry.latest() if session_id == "live" else registry.get(session_id)
         if s is None:
             raise HTTPException(status_code=404, detail="session not found")
-        return s.snapshot(clock())
+        return s
+
+    @app.get("/api/sessions/{session_id}")
+    def get_session(session_id: str, request: Request) -> dict:
+        return readable_session(session_id, request).snapshot(clock())
+
+    @app.get("/api/sessions/{session_id}/audit")
+    def audit_log(session_id: str, request: Request) -> Response:
+        s = readable_session(session_id, request)
+        body = json.dumps(build_audit(s, engine.name, clock()), default=str, ensure_ascii=False, indent=2)
+        filename = f"pawline-audit-{(s.case or {}).get('caseId') or 'session'}.json"
+        return Response(content=body, media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
     @app.post("/api/sessions/{session_id}/reset")
     def reset_session(session_id: str, request: Request) -> dict:
