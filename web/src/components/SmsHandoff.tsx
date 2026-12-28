@@ -1,8 +1,13 @@
+import type { SbarBrief } from "../lib/sbar";
 import type { Handoff, SmsCard } from "../lib/types";
+import { SbarActions, SbarSheet } from "./SbarCard";
 
 interface Props {
   sms: SmsCard[];
   handoff: Handoff | null;
+  sbar?: SbarBrief | null;
+  onPrint?: () => void;
+  copy?: (text: string) => Promise<boolean>;
 }
 
 function clock(at: number): string {
@@ -17,14 +22,14 @@ export function smsStatusText(card: SmsCard): string {
   return "Preview · Twilio SMS not configured";
 }
 
-export function SmsHandoff({ sms, handoff }: Props) {
+export function SmsHandoff({ sms, handoff, sbar = null, onPrint = () => window.print(), copy }: Props) {
   const card = sms.at(-1) ?? null;
   return (
     <div className="handoff-grid">
       <section className="sms" aria-label="Owner SMS care card">
         <div className="section-head">
           <h2>Owner SMS care card</h2>
-          <span className="section-sub">{card ? `Rev ${card.revision} · ${sms.length} ${sms.length === 1 ? "message" : "messages"}` : "Sent after each case revision"}</span>
+          <span className="section-sub">{card ? `Rev ${card.revision} · ${sms.length} ${sms.length === 1 ? "text" : "texts"}` : "Per revision"}</span>
         </div>
         <div className="phone" aria-label="Phone message preview">
           <div className="phone-notch" aria-hidden />
@@ -61,12 +66,19 @@ export function SmsHandoff({ sms, handoff }: Props) {
         </div>
       </section>
 
-      <section className={`whisper-card${handoff ? " handoff-on" : ""}`} aria-label="ER veterinarian whisper briefing">
-        <div className="section-head">
-          <h2>On-call ER vet briefing</h2>
-          {handoff ? <span className="soft-pill tone-critical">{handoff.status === "bridging" ? "Bridging now" : handoff.status}</span> : <span className="section-sub">Warm transfer</span>}
+      <section className={`whisper-card${handoff ? " handoff-on" : ""}`} aria-label="Vet ER handoff">
+        <div className="section-head handoff-head">
+          <h2>Vet ER handoff</h2>
+          {handoff ? <span className="soft-pill tone-critical">{handoff.status === "bridging" ? "Bridging now" : handoff.status}</span> : <span className="section-sub">SBAR · warm transfer</span>}
+          <SbarActions brief={sbar} onPrint={onPrint} copy={copy} />
         </div>
         <div className="whisper-body">
+          {sbar ? (
+            <SbarSheet brief={sbar} />
+          ) : (
+            <p className="empty sbar-empty">Once the dose is calculated, the SBAR brief for the ER vet appears here: weight, mg/kg with its threshold source, Rev 1 → Rev 2 changes, safety flags and the clinic ETA.</p>
+          )}
+          <h3 className="whisper-title">On-call ER vet briefing</h3>
           <ol className="flow">
             <li className={handoff ? "done" : ""}>
               <span className="flow-n">1</span>

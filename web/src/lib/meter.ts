@@ -96,11 +96,12 @@ export function tierHeadline(tier: Tier, name: string | null | undefined): strin
 }
 
 const KEEP_UPPER = new Set(["GI", "ER", "DVM", "AKI", "CNS", "GI)", "ER)"]);
+const KEEP_AS: Record<string, string> = { METHB: "MetHb" };
 
 /** "SEIZURE / CRITICAL" → "Seizure / critical"; keeps clinical acronyms such as GI and ER. */
 export function sentenceCase(label: string): string {
   const words = label.trim().split(/(\s+)/);
-  const out = words.map((w) => (KEEP_UPPER.has(w.toUpperCase()) ? w.toUpperCase() : w.toLowerCase())).join("");
+  const out = words.map((w) => KEEP_AS[w.toUpperCase()] ?? (KEEP_UPPER.has(w.toUpperCase()) ? w.toUpperCase() : w.toLowerCase())).join("");
   return out.charAt(0).toUpperCase() + out.slice(1);
 }
 

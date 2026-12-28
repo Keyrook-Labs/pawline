@@ -60,7 +60,7 @@ export function PatientCard({ pet, caseData: c }: Props) {
         <h2 className="patient-name">No patient open</h2>
         <p className="patient-owner">Enter a clinic PIN</p>
         <p className="patient-meta">
-          Biscuit <span className="num">3104</span> · Mochi <span className="num">6280</span>
+          Biscuit <span className="num">2409</span> · Mochi <span className="num">6280</span>
         </p>
       </div>
     </section>

@@ -24,14 +24,20 @@
 4. **Barge-in.** On `interrupt`, `CallSession.apply_interrupt` aligns `utteranceUntilInterrupt` with the full utterance
    on alphanumeric characters (TTS normalisation changes punctuation and case), stores `spoken` / `rolledBack`, and
    rewrites the LLM history to `spoken + " [caller interrupted]"` so the model only remembers what the caller heard.
-5. **Correction.** The next prompt (`"TWO bars, not half a bar, and he's shaking"`) is parsed with negation awareness,
-   the dose is recalculated, and `create_or_update_triage_case` writes Rev 2 with a diff over `doseMgKg`, `tier`,
-   `erBayPriority`, `erBayCode`, `amount`, `totalMg`, `symptoms`, `erClinicName`.
+5. **Correction.** The next prompt (`"it was baking chocolate, not the dark bars. Four squares, and he's shaking"`) is
+   parsed with negation awareness, the dose is recalculated, and `create_or_update_triage_case` writes Rev 2 with a diff
+   over `doseMgKg`, `tier`, `erBayPriority`, `erBayCode`, `toxinName`, `amount`, `totalMg`, `symptoms`, `erClinicName`.
 6. **Handoff.** `escalate_er_vet_handoff` stores the whisper script and `handoffData`. The relay sends the final
    sentence, then `{"type":"end","handoffData":"{…}"}`. Twilio POSTs `HandoffData` to `/twiml/handoff`, which returns
    `<Dial answerOnBridge="true"><Number url="/twiml/whisper?case=PAW-4091&rev=2">ER_VET_NUMBER</Number></Dial>`.
    `/twiml/whisper` reads the case from SQLite (only a case ID travels in the URL) and plays the briefing to the vet
    only. Without `ER_VET_NUMBER`, the caller hears the clinic address and the call ends.
+
+## Guided replay
+
+`/ws/relay?sim=1&demo=1` runs the same call path with three differences: the session ID is forced to `SIM-DEMO-…`, its
+tools write to a throwaway `:memory:` database, and its snapshots never reach the `live` console feed. `demo=1` without
+`sim=1` is ignored, and `ALLOW_SIMULATOR=false` turns the replay off along with the simulator.
 
 ## Determinism boundary
 

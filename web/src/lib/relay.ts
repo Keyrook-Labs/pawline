@@ -3,8 +3,10 @@
  * (setup / prompt / dtmf / interrupt in; text / language / end out) against /ws/relay?sim=1,
  * so the server code path is identical to a real PSTN or WebRTC call.
  */
+import { relayPath } from "./demo";
 import { consoleProtocols } from "./format";
 import { parseConsoleMessage } from "./snapshot";
+import type { SimSpeaker } from "./speech";
 import type { Snapshot } from "./types";
 
 export interface RelayHandlers {
@@ -14,6 +16,12 @@ export interface RelayHandlers {
   onClose: () => void;
 }
 
+/** Barge-in comes first: if the agent is still talking, report what the caller heard before their input goes out. */
+export function interruptIfSpeaking(speaker: Pick<SimSpeaker, "interrupt">, relay: Pick<SimRelay, "interrupt"> | null): void {
+  const heard = speaker.interrupt();
+  if (heard) relay?.interrupt(heard.utteranceUntilInterrupt, heard.durationUntilInterruptMs);
+}
+
 export class SimRelay {
   private ws: WebSocket | null = null;
 
@@ -21,11 +29,13 @@ export class SimRelay {
     private readonly base: string,
     readonly sessionId: string,
     private readonly handlers: RelayHandlers,
+    /** Guided replay: the server isolates the session in a throwaway store. */
+    readonly demo = false,
   ) {}
 
   connect(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`${this.base}/ws/relay?sim=1`);
+      const ws = new WebSocket(`${this.base}${relayPath(this.demo)}`);
       this.ws = ws;
       ws.onopen = () => {
         this.send({
@@ -35,7 +45,7 @@ export class SimRelay {
           from: "browser-sim",
           to: "pawline",
           direction: "inbound",
-          customParameters: { mode: "sim" },
+          customParameters: { mode: this.demo ? "demo" : "sim" },
         });
         resolve();
       };

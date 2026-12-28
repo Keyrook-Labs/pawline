@@ -546,6 +546,8 @@ class MockTriageEngine(BaseEngine):
         reason = None
         if prev is not None:
             bits = []
+            if prev.get("toxinName") and prev["toxinName"] != risk["toxinName"]:
+                bits.append(f"substance {prev['toxinName']} → {risk['toxinName']}")
             new_amount = tx.format_amount(risk["amount"], risk["unit"])
             if prev["amount"] != new_amount:
                 bits.append(f"amount {prev['amount']} → {new_amount}")
@@ -596,7 +598,7 @@ class MockTriageEngine(BaseEngine):
             sign_clause = f", y {signs[0]} son una señal de alarma" if signs else ""
             if tier == tx.Tier.CRITICAL_ER:
                 if amended:
-                    return (f"Entendido, {amt} lo cambia todo. Son {a['totalMg']:.0f} miligramos, {a['doseMgKg']} miligramos por kilo, "
+                    return (f"Entendido, {amt} de {toxin_name} lo cambia todo. Son {a['totalMg']:.0f} miligramos, {a['doseMgKg']} miligramos por kilo, "
                             f"en el rango {band}{sign_clause}. Actualicé el caso {case_sp} a la revisión {case['revision']}, "
                             f"prioridad uno, bahía {bay} en {cname}, y le envié la actualización por mensaje. No le provoque el vómito. "
                             "Le estoy conectando ahora con el veterinario de urgencias de guardia. No cuelgue.")
@@ -630,7 +632,7 @@ class MockTriageEngine(BaseEngine):
         sign_clause = f", and {signs[0]} is a red-flag sign" if signs else ""
         if tier == tx.Tier.CRITICAL_ER:
             if amended:
-                return (f"Understood, {amt} changes everything. That's {a['totalMg']:.0f} milligrams of {a['compound']}, "
+                return (f"Understood, {amt} of {toxin_name} changes everything. That's {a['totalMg']:.0f} milligrams of {a['compound']}, "
                         f"{a['doseMgKg']} milligrams per kilogram, in the {band} range{sign_clause}. I've upgraded case {case_sp} "
                         f"to revision {case['revision']}, priority one, bay {bay} at {cname}, and texted you the update. "
                         "Do not induce vomiting. I'm connecting you to the on-call emergency vet right now. Please stay on the line.")
@@ -641,7 +643,7 @@ class MockTriageEngine(BaseEngine):
         opened = f"I've updated case {case_sp} to revision {case['revision']}" if amended else f"I've opened case {case_sp}"
         if tier == tx.Tier.URGENT_ER:
             return (f"{lead}{dose} That's in the {band} range, so {name} needs to be seen at an emergency vet now. {cname} is "
-                    f"{dist} miles away with about a {wait} minute wait, and I'm holding intake bay {bay} for you. Don't induce "
+                    f"{dist} miles away with a wait of about {wait} minutes, and I'm holding intake bay {bay} for you. Don't induce "
                     f"vomiting or give anything by mouth on the way. {opened} and texted the address and the exact dose for the triage nurse.")
         if tier == tx.Tier.VET_CALLBACK:
             return (f"{lead}{dose} That's in the {band} range. {name[0].upper() + name[1:]} doesn't need the ER this minute, but an "

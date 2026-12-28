@@ -21,6 +21,17 @@ amends the case to a new revision with a field-by-field diff, and resends the SM
 `handoffData`; Twilio dials the on-call ER veterinarian, who hears a private whisper briefing before the owner is bridged.
 Callers can switch between English and Spanish mid-call.
 
+For the ER team, the console writes the case as an **SBAR brief** (Situation, Background, Assessment, Recommendation)
+with safety flags first, the dose arithmetic, the threshold source, what changed since Rev 1 and the estimated drive time.
+It copies as plain text or prints on one page.
+
+## Try it in 25 seconds
+
+Open the console with `?demo=1` or click **Demo Call ▶**. Biscuit (PIN 2409, 18 kg) ate three bars of 70% dark chocolate:
+57.0 mg/kg, urgent. Mid-answer the owner cuts in (“¡Espera! Wait, it was baking chocolate”) and says he's shaking. The
+dose becomes 86.7 mg/kg, critical, and the vet handoff opens. The replay drives the live `/ws/relay` socket on a fresh,
+unsaved session, so it never touches real cases.
+
 ## How we built it
 
 - **Twilio:** ConversationRelay (`interruptible`, `reportInputDuringAgentSpeech="any"`, DTMF, `<Language>` for en-US and
@@ -29,20 +40,22 @@ Callers can switch between English and Spanish mid-call.
 - **Backend:** Python, FastAPI, SQLite in WAL mode; six audited tools; pluggable engines (deterministic offline engine,
   Claude Haiku 4.5, GPT-4.1 mini) that never compute doses themselves.
 - **Console:** React 19 + TypeScript + Vite. A bespoke SVG threshold meter with the Rev 1 → Rev 2 jump, an ER bay map,
-  triage chart with revision diff, SMS and whisper cards, a bilingual transcript with struck-through rolled-back speech,
-  and a protocol inspector showing every relay frame.
-- **Tests:** 69 pytest tests (dose maths, TwiML, HMAC, PIN lockout, barge-in, handoff, Spanish switch, full call flow)
-  and 61 Vitest tests (DTMF, speech slicing, meter projection, diff parsing, CSS hygiene).
+  triage chart with revision diff, SMS, SBAR and whisper cards, a bilingual transcript with struck-through rolled-back
+  speech, a protocol inspector showing every relay frame, and quiet WebAudio line tones (never OS speech).
+- **Tests:** 77 pytest tests (dose maths, TwiML, HMAC, PIN lockout, barge-in, handoff, Spanish switch, full call flow,
+  replay isolation) and 104 Vitest tests (replay frame parity, SBAR formatter, tone gating, DTMF, speech slicing, meter
+  projection, diff parsing, CSS hygiene).
 
 ## Challenges
 
 - Aligning `utteranceUntilInterrupt` with what we sent when TTS changes punctuation and case.
-- Parsing corrections like "TWO bars, not half a bar" without picking up the negated amount.
+- Parsing corrections like "baking chocolate, not the dark bars" or "TWO bars, not half a bar" without picking up the
+  negated substance or amount.
 - Keeping the doctor in charge: the agent never recommends inducing vomiting and lists the contraindications instead.
 
 ## What we're proud of
 
-The barge-in moment: the caller cuts in, the needle jumps from 17.1 to 68.5 mg/kg, the case becomes Rev 2, and a vet's
+The barge-in moment: the caller cuts in, the needle jumps from 57.0 to 86.7 mg/kg, the case becomes Rev 2, and a vet's
 phone rings with a briefing, in about two seconds.
 
 ## What's next

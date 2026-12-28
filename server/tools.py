@@ -21,7 +21,7 @@ log = logging.getLogger("pawline.tools")
 PIN_MAX_FAILURES = 5
 PIN_LOCKOUT_SECONDS = 60
 
-DIFF_FIELDS = ["doseMgKg", "tier", "erBayPriority", "erBayCode", "amount", "totalMg", "symptoms", "erClinicName"]
+DIFF_FIELDS = ["doseMgKg", "tier", "erBayPriority", "erBayCode", "toxinName", "amount", "totalMg", "symptoms", "erClinicName"]
 
 TOOL_SCHEMAS: list[dict] = [
     {

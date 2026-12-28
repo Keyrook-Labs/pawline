@@ -11,6 +11,9 @@ interface Props {
 
 export const MAX_DIFF_ROWS = 3;
 
+/** "Triage level" → "triage level", while "ER bay" keeps its acronym. */
+const midSentence = (label: string) => (/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1));
+
 /** Key clinical facts as two short sentences of plain prose. */
 export function caseSummary(c: CaseData | null, pet: Pet | null): { story: string; owner: string | null } | null {
   const allergy = (a: string | null | undefined) => (a ? ` · allergy: ${a}` : "");
@@ -32,7 +35,8 @@ export function CaseCard({ caseData: c, pet, assessment: a, revisions }: Props) 
   const diff = latestDiff(revisions);
   const ranked = diff ? rankDiffRows(diff.rows) : [];
   const shown = ranked.slice(0, MAX_DIFF_ROWS);
-  const rest = ranked.slice(MAX_DIFF_ROWS);
+  // Total milligrams follows from substance and amount, so it isn't listed again.
+  const rest = ranked.slice(MAX_DIFF_ROWS).filter((r) => r.field !== "totalMg");
   const summary = caseSummary(c, pet);
 
   return (
@@ -74,7 +78,7 @@ export function CaseCard({ caseData: c, pet, assessment: a, revisions }: Props) 
                 </li>
               ))}
             </ul>
-            {rest.length > 0 && <p className="change-more">Also updated: {rest.map((r) => r.label.toLowerCase()).join(", ")}</p>}
+            {rest.length > 0 && <p className="change-more">Also updated: {rest.map((r) => midSentence(r.label)).join(", ")}</p>}
           </>
         ) : (
           <p className="empty small">

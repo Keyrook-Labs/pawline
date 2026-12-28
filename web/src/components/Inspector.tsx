@@ -10,6 +10,8 @@ interface Props {
   onConsoleKey: (k: string) => void;
   onReset: () => void;
   health: Record<string, unknown> | null;
+  tonesMuted?: boolean;
+  onToggleTones?: () => void;
 }
 
 export function frameSummary(f: Frame): string {
@@ -77,6 +79,18 @@ export function Inspector(p: Props) {
           ))}
         </ol>
       </div>
+      {p.onToggleTones && (
+        <div className="drawer-section">
+          <div className="k">Line tones</div>
+          <button className={`toggle toggle-left${p.tonesMuted ? "" : " toggle-on"}`} onClick={p.onToggleTones} aria-pressed={!p.tonesMuted}>
+            <span className="switch" aria-hidden>
+              <i />
+            </span>
+            Ring, keypad and handoff chime: {p.tonesMuted ? "Off" : "On"}
+          </button>
+          <p className="caps-note">Quiet WebAudio cues, armed by your first click. Never speech.</p>
+        </div>
+      )}
       <div className="drawer-section">
         <label className="k" htmlFor="ckey">
           Operator console key

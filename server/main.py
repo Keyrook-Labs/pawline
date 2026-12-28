@@ -38,12 +38,13 @@ class SessionRegistry:
         self._items: OrderedDict[str, CallSession] = OrderedDict()
         self.latest_id: str | None = None
 
-    def create(self, session: CallSession) -> CallSession:
+    def create(self, session: CallSession, track_latest: bool = True) -> CallSession:
         self._items.pop(session.session_id, None)
         self._items[session.session_id] = session
         while len(self._items) > MAX_SESSIONS:
             self._items.popitem(last=False)
-        self.latest_id = session.session_id
+        if track_latest:
+            self.latest_id = session.session_id
         return session
 
     def get(self, sid: str) -> CallSession | None:
@@ -70,7 +71,9 @@ class ConsoleHub:
         self.subs.get(key, set()).discard(ws)
 
     async def publish(self, session: CallSession) -> None:
-        targets = list(self.subs.get(session.session_id, set())) + list(self.subs.get("live", set()))
+        targets = list(self.subs.get(session.session_id, set()))
+        if not session.demo:
+            targets += list(self.subs.get("live", set()))
         if not targets:
             return
         payload = json.dumps({"type": "snapshot", "session": session.snapshot(self.clock())}, default=str)
@@ -192,8 +195,8 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 await send(ws, session, frame)
             await hub.publish(session)
 
-    def runner(session: CallSession) -> ToolRunner:
-        return ToolRunner(session, db, settings, clock=clock, sms_sender=sms_sender)
+    def runner(session: CallSession, store: Database | None = None) -> ToolRunner:
+        return ToolRunner(session, store or db, settings, clock=clock, sms_sender=sms_sender)
 
     # ------------------------------------------------------------- TwiML
     @app.post("/twiml/voice")
@@ -239,6 +242,8 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
     @app.websocket("/ws/relay")
     async def ws_relay(ws: WebSocket) -> None:
         sim = ws.query_params.get("sim") == "1"
+        # The guided replay only exists on the browser simulator; `demo=1` is ignored on real calls.
+        demo = sim and ws.query_params.get("demo") == "1"
         if sim and not settings.allow_simulator:
             await ws.close(code=1008)
             return
@@ -250,6 +255,9 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 return
         await ws.accept()
         session: CallSession | None = None
+        # Demo replays get a fresh, unsaved in-memory store: case numbers, audit rows and PIN
+        # counters in the real database are never touched by a replay.
+        store = Database(":memory:") if demo else db
         try:
             while True:
                 raw = await ws.receive_text()
@@ -266,10 +274,14 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         sid = "SIM-" + sid
                     if not sim and sid.startswith("SIM-"):
                         sid = "CA" + sid[4:]
+                    if demo and not sid.startswith("SIM-DEMO-"):
+                        sid = "SIM-DEMO-" + sid[4:]
+                    if not demo and sid.startswith("SIM-DEMO-"):
+                        sid = "SIM-" + sid[9:]
                     session = registry.create(CallSession(
                         session_id=sid, mode="sim" if sim else "twilio", caller=msg.get("from"),
-                        called=msg.get("to"), started_at=clock(), llm=engine.name,
-                    ))
+                        called=msg.get("to"), started_at=clock(), llm=engine.name, demo=demo,
+                    ), track_latest=not demo)
                     session.log_frame("in", msg)
                     await speak(ws, session, engine.greeting(session))
                     await hub.publish(session)
@@ -283,11 +295,11 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         continue
                     session.add_caller(text, msg.get("lang"))
                     await hub.publish(session)
-                    turn = await asyncio.to_thread(engine.handle_prompt, session, text, runner(session))
+                    turn = await asyncio.to_thread(engine.handle_prompt, session, text, runner(session, store))
                     await apply_turn(ws, session, turn)
                 elif typ == "dtmf":
                     digit = str(msg.get("digit", ""))[:1]
-                    turn = await asyncio.to_thread(engine.on_dtmf, session, digit, runner(session))
+                    turn = await asyncio.to_thread(engine.on_dtmf, session, digit, runner(session, store))
                     if turn is not None:
                         session.add_caller("Keyed clinic PIN ••••", kind="dtmf")
                         await apply_turn(ws, session, turn)
@@ -311,6 +323,8 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
             if session is not None and session.status == "active":
                 session.status = "ended"
                 await hub.publish(session)
+            if demo:
+                store.close()
 
     # ------------------------------------------------------------- console
     @app.websocket("/ws/console/{session_id}")
@@ -421,7 +435,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         if needs_key(session_id) and not console_key_ok(request.headers.get("x-console-api-key")):
             raise HTTPException(status_code=401, detail="console API key required")
         s = registry.get(session_id)
-        if s is not None:
+        if s is not None and not s.demo:
             db.set_pin_state(s.pin_key, 0, 0.0)
         return {"ok": True, "removed": registry.remove(session_id)}
 

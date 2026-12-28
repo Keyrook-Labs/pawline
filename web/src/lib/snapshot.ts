@@ -41,6 +41,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
   return {
     sessionId: s.sessionId,
     mode,
+    demo: s.demo === true,
     status,
     language: str(s.language, "en-US"),
     startedAt: num(s.startedAt),

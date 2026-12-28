@@ -40,6 +40,8 @@ export interface Assessment {
   emesis: Emesis;
   doNot: string[];
   revision?: number;
+  note?: string;
+  organ?: string;
 }
 
 export interface Clinic {
@@ -178,6 +180,7 @@ export interface Pet {
 export interface Snapshot {
   sessionId: string;
   mode: "sim" | "twilio";
+  demo?: boolean;
   status: "active" | "handoff" | "ended";
   language: string;
   startedAt: number;

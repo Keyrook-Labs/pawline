@@ -12,9 +12,13 @@ interface Props {
   caseData: CaseData | null;
 }
 
-/** Short pin label: the clinic's first word ("Cascade", "Harborview", "Metro"). */
+const GENERIC = /^(?:\d[\w/]*|24h|animal|vet|veterinary|pet|er|urgent|emergency|specialists?|hospital|clinic|care)$/i;
+
+/** Short pin label: the clinic's place name ("Lake Union", "Harborview", "Metro"). */
 export function pinLabel(c: Pick<Clinic, "name">): string {
-  return clinicLabel(c).split(/\s+/)[0];
+  const words = clinicLabel(c).split(/\s+/);
+  const end = words.findIndex((w, i) => i > 0 && GENERIC.test(w));
+  return words.slice(0, end < 0 ? words.length : end).join(" ") || words[0];
 }
 
 /** Gentle curved route between two map points (quadratic Bézier bowed to the left of travel). */

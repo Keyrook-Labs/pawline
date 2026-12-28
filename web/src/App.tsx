@@ -5,13 +5,15 @@ import { ClinicalHero } from "./components/ClinicalHero";
 import { ErBayMap } from "./components/ErBayMap";
 import { Inspector } from "./components/Inspector";
 import { PatientCard } from "./components/PatientCard";
+import { PrintSheet } from "./components/SbarCard";
 import { SmsHandoff } from "./components/SmsHandoff";
 import { Transcript } from "./components/Transcript";
 import { CheckIcon, VoiceLine, type LineState } from "./components/VoiceLine";
-import { CUES, DEMO_CUT_IN, DEMO_PIN, DEMO_REPORT, sleep } from "./lib/demo";
-import { playDtmf } from "./lib/dtmf";
+import { CUES, DEMO_CUT_IN, DEMO_PIN, DEMO_REPORT, demoSessionId, isDemoRequested, runDemoReplay, sleep, type DemoDriver } from "./lib/demo";
+import { Foley, armOnGesture } from "./lib/foley";
 import { randomSessionId, wsBase } from "./lib/format";
-import { SimRelay, openConsoleFeed } from "./lib/relay";
+import { buildSbar } from "./lib/sbar";
+import { SimRelay, interruptIfSpeaking, openConsoleFeed } from "./lib/relay";
 import { DEFAULT_OS_VOICE_MUTED, SimSpeaker } from "./lib/speech";
 import { EMPTY_PIN } from "./lib/snapshot";
 import { startTwilioCall, type TwilioCallHandle } from "./lib/twilio";
@@ -57,6 +59,8 @@ export default function App() {
   const [clinics, setClinics] = useState<Clinic[]>([]);
   const [cueStep, setCueStep] = useState(0);
   const [tab, setTab] = useState<TabId>(initialTab);
+  const [demoOn, setDemoOn] = useState(false);
+  const [tonesMuted, setTonesMuted] = useState(() => localStorage.getItem("pawline.tones") === "off");
 
   const speaker = useRef(new SimSpeaker({ muted: DEFAULT_OS_VOICE_MUTED }));
   const relay = useRef<SimRelay | null>(null);
@@ -68,6 +72,9 @@ export default function App() {
   const snapRef = useRef<Snapshot | null>(null);
   const pendingEnd = useRef<LineState | null>(null);
   const cutInSent = useRef(false);
+  const foley = useRef(new Foley({ muted: localStorage.getItem("pawline.tones") === "off" }));
+  const demoAbort = useRef<AbortController | null>(null);
+  const chimeMark = useRef<string | null>(null);
 
   const setLine = useCallback((l: LineState) => {
     lineRef.current = l;
@@ -77,6 +84,20 @@ export default function App() {
 
   useEffect(() => {
     snapRef.current = snap;
+  }, [snap]);
+
+  // WebAudio foley is armed only by a trusted user gesture; autoplayed demos stay silent until one.
+  useEffect(() => armOnGesture(window, foley.current), []);
+
+  // Soft chime once when the ER handoff or a Rev 2+ escalation commits.
+  useEffect(() => {
+    if (!snap) return;
+    const rev = snap.case?.revision ?? 0;
+    const mark = snap.handoff ? `${snap.sessionId}:handoff` : rev >= 2 ? `${snap.sessionId}:rev${rev}` : null;
+    if (mark && mark !== chimeMark.current) {
+      chimeMark.current = mark;
+      foley.current.chime();
+    }
   }, [snap]);
 
   useEffect(() => {
@@ -122,13 +143,14 @@ export default function App() {
     [consoleKey],
   );
 
-  const answer = useCallback(async () => {
+  const answer = useCallback(async (demo = false): Promise<boolean> => {
     teardown();
     setSnap(null);
     setCueStep(0);
     setNotice(null);
     cutInSent.current = false;
-    const id = randomSessionId();
+    foley.current.ring();
+    const id = demo ? demoSessionId() : randomSessionId();
     subscribe(id);
     const r = new SimRelay(wsBase(), id, {
       onText: (token, last, lang) => speaker.current.push(token, last, lang),
@@ -137,9 +159,9 @@ export default function App() {
         pendingEnd.current = data ? "handoff" : "ended";
       },
       onClose: () => {
-        if (lineRef.current === "live" && !pendingEnd.current) setLine("ended");
+        if (relay.current === r && lineRef.current === "live" && !pendingEnd.current) setLine("ended");
       },
-    });
+    }, demo);
     relay.current = r;
     setVia("sim");
     setStartedAt(Date.now());
@@ -148,19 +170,36 @@ export default function App() {
     try {
       await r.connect();
       setLine("live");
+      return true;
     } catch {
       setNotice("Could not reach /ws/relay. Is the Pawline server running?");
+      setStartedAt(null);
       setLine("idle");
+      return false;
     }
   }, [setLine, subscribe, teardown]);
 
+  /** Stop the guided replay (if any) and forget its throwaway server session. */
+  const stopDemo = useCallback(() => {
+    const ac = demoAbort.current;
+    demoAbort.current = null;
+    ac?.abort();
+    setDemoOn(false);
+    const sid = snapRef.current?.sessionId;
+    if (snapRef.current?.demo && sid) {
+      void fetch(`/api/sessions/${encodeURIComponent(sid)}/reset`, { method: "POST" }).catch(() => undefined);
+    }
+  }, []);
+
   const hangup = useCallback(() => {
+    stopDemo();
     teardown();
     setMicActive(false);
     setLine("ended");
-  }, [setLine, teardown]);
+  }, [setLine, stopDemo, teardown]);
 
   const viaTwilio = useCallback(async () => {
+    stopDemo();
     teardown();
     setSnap(null);
     setNotice(null);
@@ -178,13 +217,10 @@ export default function App() {
       setLine("idle");
       setNotice(`Twilio WebRTC unavailable (${(e as Error).message}). Answer Line runs the same relay protocol in-browser.`);
     }
-  }, [setLine, subscribe, teardown]);
+  }, [setLine, stopDemo, subscribe, teardown]);
 
   /** Barge-in: stop simulated TTS and report what the caller actually heard. */
-  const cutIn = useCallback(() => {
-    const info = speaker.current.interrupt();
-    if (info && relay.current) relay.current.interrupt(info.utteranceUntilInterrupt, info.durationUntilInterruptMs);
-  }, []);
+  const cutIn = useCallback(() => interruptIfSpeaking(speaker.current, relay.current), []);
 
   const sendCaller = useCallback(
     (text: string) => {
@@ -200,7 +236,7 @@ export default function App() {
 
   const pressKey = useCallback(
     (d: string) => {
-      playDtmf(d);
+      foley.current.dtmf(d);
       cutIn();
       relay.current?.dtmf(d);
     },
@@ -282,34 +318,71 @@ export default function App() {
     });
     hangup();
     setSnap(null);
+    setStartedAt(null);
     setLine("idle");
   };
 
-  // ?demo=1 autoplays the three-step cue (used for judging and screenshots).
-  useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("demo") !== "1") return;
-    let cancelled = false;
-    const waitQuiet = async (limitMs: number) => {
-      const until = Date.now() + limitMs;
-      while (speaker.current.speaking && Date.now() < until) await sleep(100);
+  /** Guided replay: a fresh SIM-DEMO session driven through the live /ws/relay protocol. */
+  const startDemo = useCallback(() => {
+    stopDemo();
+    const ac = new AbortController();
+    demoAbort.current = ac;
+    setDemoOn(true);
+    const driver: DemoDriver = {
+      answer: () => answer(true),
+      key: (d) => pressKey(d),
+      say: (text) => sendCaller(text),
+      bargeIn: (text) => {
+        cutInSent.current = true;
+        sendCaller(text); // interrupt frame with utteranceUntilInterrupt, then the prompt
+      },
+      showTab: (t) => setTab(t),
+      cue: (n) => setCueStep((v) => Math.max(v, n)),
+      speaking: () => speaker.current.speaking,
+      pinVerified: () => !!snapRef.current?.pin.verified,
+      revision: () => snapRef.current?.case?.revision ?? 0,
+      sleep,
     };
-    (async () => {
-      await sleep(400);
-      await answer();
-      await sleep(2600);
-      if (!cancelled) await runCue(1);
-      await sleep(800);
-      await waitQuiet(14_000);
-      await sleep(600);
-      if (!cancelled) await runCue(2);
-      await sleep(7600);
-      if (!cancelled) await runCue(3);
-    })();
+    void runDemoReplay(driver, ac.signal).then((result) => {
+      if (demoAbort.current !== ac) return;
+      demoAbort.current = null; // finished: the demo session stays on screen until toggled off
+      if (result === "failed") setNotice("The demo replay could not finish. Is the Pawline server running?");
+    });
+  }, [answer, pressKey, sendCaller, stopDemo]);
+
+  const toggleDemo = useCallback(() => {
+    if (!demoOn) {
+      startDemo();
+      return;
+    }
+    stopDemo();
+    teardown();
+    setMicActive(false);
+    setSnap(null);
+    setCueStep(0);
+    setNotice(null);
+    setTab("care");
+    setStartedAt(null);
+    setLine("idle");
+  }, [demoOn, setLine, startDemo, stopDemo, teardown]);
+
+  // ?demo=1 starts the guided replay on load (judging and screenshots). Audio stays off until a gesture.
+  useEffect(() => {
+    if (!isDemoRequested(window.location.search)) return;
+    const id = window.setTimeout(startDemo, 400);
     return () => {
-      cancelled = true;
+      window.clearTimeout(id);
+      stopDemo();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const toggleTones = () => {
+    const next = !tonesMuted;
+    setTonesMuted(next);
+    foley.current.setMuted(next);
+    localStorage.setItem("pawline.tones", next ? "off" : "on");
+  };
 
   const progress = speaker.current.progress();
   const elapsed = startedAt ? ((endedAt ?? Date.now()) - startedAt) / 1000 : 0;
@@ -323,6 +396,15 @@ export default function App() {
 
   const tools = snap?.tools ?? [];
   const live = line === "live";
+  const caseClinic = c ? (shownClinics.find((x) => x.id === c.erClinicId) ?? snap?.recommendedClinic ?? null) : null;
+  const sbar = buildSbar({
+    caseData: c,
+    assessment: snap?.assessment ?? null,
+    pet: snap?.pet ?? null,
+    revisions: snap?.revisions ?? [],
+    clinic: caseClinic,
+    handoff: snap?.handoff ?? null,
+  });
 
   const tabBadge = (id: TabId): string | null => {
     if (id === "audit") return String(tools.length);
@@ -331,6 +413,7 @@ export default function App() {
   const tabDot = (id: TabId): boolean => (id === "handoff" ? !!snap?.handoff : false) && tab !== id;
 
   return (
+    <>
     <div className="app">
       <aside className="rail" aria-label="Caller line">
         <header className="brand">
@@ -364,7 +447,10 @@ export default function App() {
           pinEcho={pinEcho}
           language={language}
           notice={notice}
-          onAnswer={answer}
+          onAnswer={() => {
+            stopDemo();
+            void answer(false);
+          }}
           onHangup={hangup}
           onTwilio={viaTwilio}
           onTalkStart={talkStart}
@@ -400,6 +486,17 @@ export default function App() {
           </div>
           <span className="disclaimer">Triage aid only. A licensed vet makes the clinical call.</span>
           <div className="top-actions">
+            <button
+              className={`btn btn-soft btn-demo${demoOn ? " btn-demo-on" : ""}`}
+              onClick={toggleDemo}
+              aria-pressed={demoOn}
+              title="Guided 25-second triage replay on a fresh, unsaved demo session"
+            >
+              {demoOn ? "Stop Demo" : "Demo Call"}
+              <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden className="demo-glyph">
+                {demoOn ? <rect x="2" y="2" width="8" height="8" rx="1.6" fill="currentColor" /> : <path d="M3 1.8v8.4c0 .5.5.8.9.5l6.4-4.2c.4-.3.4-.8 0-1L3.9 1.3c-.4-.3-.9 0-.9.5Z" fill="currentColor" />}
+              </svg>
+            </button>
             <button className="btn btn-soft" onClick={() => setDrawer((d) => !d)} aria-expanded={drawer}>
               Protocol Inspector
             </button>
@@ -457,7 +554,7 @@ export default function App() {
                 inputRef={inputRef}
               />
             )}
-            {tab === "handoff" && <SmsHandoff sms={snap?.sms ?? []} handoff={snap?.handoff ?? null} />}
+            {tab === "handoff" && <SmsHandoff sms={snap?.sms ?? []} handoff={snap?.handoff ?? null} sbar={sbar} onPrint={() => window.print()} />}
             {tab === "audit" && <AuditLog tools={tools} />}
           </div>
         </div>
@@ -475,7 +572,11 @@ export default function App() {
         }}
         onReset={reset}
         health={health}
+        tonesMuted={tonesMuted}
+        onToggleTones={toggleTones}
       />
     </div>
+    <PrintSheet brief={sbar} />
+    </>
   );
 }

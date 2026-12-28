@@ -1,11 +1,12 @@
 """Capture 1280×800 console screenshots (idle + autoplayed Rev 2 / handoff) with headless Chrome.
 
-After the Rev 2 shot it also opens the Live Transcript, SMS & Vet Handoff and Audit Log tabs and
-probes each one; set TAB_SHOTS_DIR to keep those extra screenshots.
+The Rev 2 shot is the `?demo=1` end state seen from the Care & ER Map tab, which fits without scrolling.
+It then opens the Live Transcript, SMS & Vet Handoff and Audit Log tabs and probes each one; set
+TAB_SHOTS_DIR to keep those extra screenshots.
 
 Starts uvicorn on a free port with a throwaway SQLite DB, drives Chrome over the DevTools
 protocol, checks for horizontal overflow and clipped clinic names, then stops everything
-and deletes the temp files.
+and deletes the temp files. Set CAPTURE_TMP_DIR to keep those temp files off the system disk.
 
     .venv/bin/python scripts/capture_screenshots.py
 """
@@ -28,7 +29,7 @@ import websockets
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
-TMP = ROOT / ".tmp-capture"
+TMP = Path(os.environ.get("CAPTURE_TMP_DIR") or ROOT) / ".tmp-capture"
 CHROME = os.environ.get("CHROME_BIN", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 ACTIVE_WAIT_S = float(os.environ.get("ACTIVE_WAIT_S", "30"))
 # Optional: also keep per-tab screenshots (transcript, SMS & vet handoff, audit log) for visual review.
@@ -47,7 +48,8 @@ LAYOUT_PROBE = r"""
     if (r.width && (r.right > vw + 0.5 || (!scrolled && r.bottom > vh + 0.5))) out.offscreen.push(String(el.className || el.tagName));
   }
   const clipSel = '.clinic-name, .section-head h2, .btn, .status-pill, .soft-pill, .tab, .map-pin, .disclaimer, .hero-title, '
-    + '.capsule-text, .pin-status, .toggle, .crumbs, .case-title, .delta, .band-label, .clinic-wait, .tag';
+    + '.capsule-text, .pin-status, .toggle, .crumbs, .case-title, .delta, .band-label, .clinic-wait, .tag, '
+    + '.sbar-case, .sbar-row dd p, .sbar-row dt, .sbar-flags li, .section-sub';
   for (const el of document.querySelectorAll(clipSel)) {
     if (el.scrollWidth > el.clientWidth + 1) out.clipped.push(String(el.className) + ': ' + el.textContent);
   }
@@ -62,6 +64,7 @@ LAYOUT_PROBE = r"""
   out.handoff = !!document.querySelector('.line-handoff, .handoff-on');
   out.rolled = document.querySelectorAll('del.rolled').length;
   out.osVoice = document.querySelector('.toggle')?.textContent;
+  out.sbar = document.querySelector('.sbar-case')?.textContent;
   return out;
 })()
 """
@@ -136,7 +139,9 @@ async def drive(app_url: str, chrome_port: int) -> dict:
             "addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));",
         )
         idle = await shoot(cdp, app_url + "/", 3.0, TMP / "idle.png")
-        active = await shoot(cdp, app_url + "/?demo=1", ACTIVE_WAIT_S, TMP / "active.png")
+        await cdp.call("Page.navigate", url=app_url + "/?demo=1")
+        await asyncio.sleep(ACTIVE_WAIT_S)
+        active = await open_tab(cdp, "care", TMP / "active.png")
         tabs = {tab: await open_tab(cdp, tab, TMP / f"tab-{tab}.png") for tab in TAB_IDS}
         return {"browser": version.get("Browser"), "idle": idle, "active": active, **tabs}
 
@@ -145,7 +150,7 @@ def main() -> int:
     if not (ROOT / "web" / "dist" / "index.html").exists():
         print("web/dist missing: run `cd web && npm run build` first", file=sys.stderr)
         return 1
-    TMP.mkdir(exist_ok=True)
+    TMP.mkdir(parents=True, exist_ok=True)
     DOCS.mkdir(exist_ok=True)
     port, chrome_port = free_port(), free_port()
     env = {**os.environ, "PAWLINE_DB_PATH": str(TMP / "capture.db"), "LLM_PROVIDER": "mock"}
@@ -165,12 +170,13 @@ def main() -> int:
         )
         wait_http(f"http://127.0.0.1:{chrome_port}/json/version")
         report = asyncio.run(drive(f"http://127.0.0.1:{port}", chrome_port))
-        shutil.copy(TMP / "idle.png", DOCS / "screenshot-idle.png")
-        shutil.copy(TMP / "active.png", DOCS / "screenshot-console.png")
+        # copyfile, not copy: a scratch volume's permission bits must not end up in git.
+        shutil.copyfile(TMP / "idle.png", DOCS / "screenshot-idle.png")
+        shutil.copyfile(TMP / "active.png", DOCS / "screenshot-console.png")
         if TAB_SHOTS_DIR:
             Path(TAB_SHOTS_DIR).mkdir(parents=True, exist_ok=True)
             for tab in TAB_IDS:
-                shutil.copy(TMP / f"tab-{tab}.png", Path(TAB_SHOTS_DIR) / f"tab-{tab}.png")
+                shutil.copyfile(TMP / f"tab-{tab}.png", Path(TAB_SHOTS_DIR) / f"tab-{tab}.png")
         print(json.dumps(report, indent=2))
         bad = [k for k in ("idle", "active", *TAB_IDS) if report[k]["scrollWidth"] > 1280 or report[k]["offscreen"]
                or report[k]["clipped"] or report[k]["overflowing"] or report[k]["errors"]]

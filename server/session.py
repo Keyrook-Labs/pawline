@@ -67,6 +67,8 @@ class Slots:
 class CallSession:
     session_id: str
     mode: str = "sim"  # sim | twilio
+    # Guided replay (`/ws/relay?sim=1&demo=1`): own in-memory DB, never the operator's `live` session.
+    demo: bool = False
     caller: str | None = None
     called: str | None = None
     language: str = "en-US"
@@ -166,6 +168,7 @@ class CallSession:
         return {
             "sessionId": self.session_id,
             "mode": self.mode,
+            "demo": self.demo,
             "status": self.status,
             "language": self.language,
             "startedAt": self.started_at,

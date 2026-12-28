@@ -90,8 +90,8 @@ CREATE TABLE IF NOT EXISTS counters (
 
 SEED_PETS = [
     {
-        "pin": "3104", "name": "Biscuit", "species": "dog", "breed": "Golden Retriever", "sex": "male",
-        "weight_lb": 22.0, "weight_kg": 9.98, "age_label": "11 months", "owner_name": "Maya Chen",
+        "pin": "2409", "name": "Biscuit", "species": "dog", "breed": "Golden Retriever", "sex": "male",
+        "weight_lb": 39.7, "weight_kg": 18.0, "age_label": "11 months", "owner_name": "Maya Chen",
         "owner_phone": None, "allergies": "Sulfa drugs", "chronic": None, "clinic": "Northgate Family Vet",
     },
     {
@@ -103,9 +103,9 @@ SEED_PETS = [
 
 SEED_CLINICS = [
     {
-        "id": "cascade", "name": "Cascade 24h Vet ER", "address": "1420 Alder Way N",
+        "id": "lakeunion", "name": "Lake Union 24/7 Pet ER", "address": "1420 Fairview Ave N",
         "phone": "+1 206 555 0141", "distance_mi": 3.1, "wait_min": 8, "oxygen": 1, "dialysis": 0,
-        "map_x": 0.68, "map_y": 0.30, "bay_prefix": "CAS",
+        "map_x": 0.68, "map_y": 0.30, "bay_prefix": "LKU",
     },
     {
         "id": "harborview", "name": "Harborview Animal Urgent Care", "address": "88 Pier Street",
@@ -118,6 +118,11 @@ SEED_CLINICS = [
         "map_x": 0.86, "map_y": 0.82, "bay_prefix": "MVS",
     },
 ]
+
+# v2.0 seed rows replaced in v2.1 (Biscuit moved to PIN 2409 at 18 kg; Cascade became Lake Union 24/7 Pet ER).
+# Removed on startup so an existing database never shows both demo generations side by side.
+RETIRED_SEED_PETS = [("3104", "Biscuit")]
+RETIRED_SEED_CLINICS = ["cascade"]
 
 CASE_SEQUENCE_START = 4090  # first case issued is PAW-4091
 
@@ -148,6 +153,10 @@ class Database:
         return self._conn
 
     def _seed(self, conn: sqlite3.Connection) -> None:
+        for pin, name in RETIRED_SEED_PETS:
+            conn.execute("DELETE FROM pets WHERE pin = ? AND name = ?", (pin, name))
+        for clinic_id in RETIRED_SEED_CLINICS:
+            conn.execute("DELETE FROM clinics WHERE id = ?", (clinic_id,))
         for pet in SEED_PETS:
             conn.execute(
                 "INSERT OR IGNORE INTO pets VALUES (:pin,:name,:species,:breed,:sex,:weight_lb,:weight_kg,"

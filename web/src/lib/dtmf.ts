@@ -15,29 +15,3 @@ export const KEYPAD_LETTERS: Record<string, string> = {
 export function dtmfPair(digit: string): [number, number] | null {
   return DTMF_FREQUENCIES[digit] ?? null;
 }
-
-let ctx: AudioContext | null = null;
-
-/** Play a short, quiet DTMF tone (keypad feedback only; never speech). */
-export function playDtmf(digit: string, durationMs = 120): void {
-  const pair = dtmfPair(digit);
-  if (!pair || typeof window === "undefined") return;
-  const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctor) return;
-  try {
-    ctx = ctx ?? new Ctor();
-    const gain = ctx.createGain();
-    gain.gain.value = 0.06;
-    gain.connect(ctx.destination);
-    const stopAt = ctx.currentTime + durationMs / 1000;
-    for (const f of pair) {
-      const osc = ctx.createOscillator();
-      osc.frequency.value = f;
-      osc.connect(gain);
-      osc.start();
-      osc.stop(stopAt);
-    }
-  } catch {
-    /* audio unavailable: keypad still works */
-  }
-}

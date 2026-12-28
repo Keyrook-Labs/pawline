@@ -122,7 +122,7 @@ describe("DTMF", () => {
 
   it("demo PIN is the 4-digit Biscuit record", () => {
     expect(DEMO_PIN).toMatch(/^\d{4}$/);
-    expect(DEMO_PIN).toBe("3104");
+    expect(DEMO_PIN).toBe("2409");
   });
 });
 
@@ -323,6 +323,7 @@ describe("ER clinic strips", () => {
 
   it("pin labels and route geometry", () => {
     expect(CLINICS.map(pinLabel)).toEqual(["Cascade", "Harborview", "Metro"]);
+    expect(pinLabel({ name: "Lake Union 24/7 Pet ER" })).toBe("Lake Union");
     expect(routePath({ x: 0, y: 0 }, { x: 100, y: 0 })).toBe("M 0 0 Q 50 22 100 0");
   });
 
@@ -417,6 +418,18 @@ describe("revision diff", () => {
     expect(rows[2]).toMatchObject({ before: "None", after: "tremors" });
   });
 
+  it("keeps a substance correction short enough for one line and doesn't repeat total milligrams", () => {
+    const diff = [
+      ...REVISIONS[1].diff,
+      { field: "toxinName", before: "70% dark chocolate", after: "unsweetened baking chocolate" },
+      { field: "totalMg", before: 1026, after: 1560 },
+    ];
+    const out = html(createElement(CaseCard, { caseData: CASE, pet: null, assessment: assessment(), revisions: [REVISIONS[0], { ...REVISIONS[1], diff }] }));
+    expect(out).toContain("<s>70% dark</s>");
+    expect(out).toContain("<strong>baking chocolate</strong>");
+    expect(out).toContain("Also updated: triage level, ER bay</p>");
+  });
+
   it("case card shows facts and what changed in Rev 2", () => {
     const out = html(createElement(CaseCard, { caseData: CASE, pet: null, assessment: assessment(), revisions: REVISIONS }));
     expect(out).toContain("Case PAW-4091");
@@ -424,7 +437,7 @@ describe("revision diff", () => {
     expect(out).toContain("17.1 mg/kg");
     expect(out).toContain("68.5 mg/kg");
     expect(out).toContain("allergy: Sulfa drugs");
-    expect(out).toContain("Also updated: er bay");
+    expect(out).toContain("Also updated: ER bay");
   });
 });
 
@@ -572,7 +585,8 @@ describe("console helpers", () => {
 
   it("three cues end with the barge-in correction", () => {
     expect(CUES.map((c) => c.step)).toEqual([1, 2, 3]);
-    expect(DEMO_CUT_IN).toMatch(/TWO bars/);
+    expect(DEMO_CUT_IN).toMatch(/baking chocolate/);
+    expect(DEMO_CUT_IN).toMatch(/shaking/);
   });
 });
 

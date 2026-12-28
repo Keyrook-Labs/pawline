@@ -71,6 +71,7 @@ Dose maths stays deterministic either way; API failures fall back to the mock en
 ## Checklist
 
 - [ ] `GET /api/health` shows `"db": "wal"` and the expected `twilio` flags
-- [ ] Call the number: greeting, PIN `3104`, "half a bar of 70% dark chocolate"
-- [ ] Interrupt mid-answer with "two bars, and he's shaking" → Rev 2, SMS, transfer to `ER_VET_NUMBER` with whisper
+- [ ] Call the number: greeting, PIN `2409`, "he ate three bars of 70% dark chocolate" → 57.0 mg/kg, urgent
+- [ ] Interrupt mid-answer with "it was baking chocolate, four squares, and he's shaking" → 86.7 mg/kg, Rev 2, SMS,
+      transfer to `ER_VET_NUMBER` with whisper
 - [ ] Say "español" mid-call → Spanish voice and recognition

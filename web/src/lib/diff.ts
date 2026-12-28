@@ -14,6 +14,7 @@ export const FIELD_LABELS: Record<string, string> = {
   tier: "Triage level",
   erBayPriority: "Priority",
   erBayCode: "ER bay",
+  toxinName: "Substance",
   amount: "Amount eaten",
   totalMg: "Total toxin",
   symptoms: "Signs",
@@ -21,7 +22,7 @@ export const FIELD_LABELS: Record<string, string> = {
 };
 
 /** Display order for "What changed": the clinically loudest fields first. */
-export const FIELD_PRIORITY = ["doseMgKg", "erBayPriority", "symptoms", "tier", "amount", "erBayCode", "totalMg", "erClinicName"];
+export const FIELD_PRIORITY = ["doseMgKg", "toxinName", "erBayPriority", "symptoms", "tier", "amount", "erBayCode", "totalMg", "erClinicName"];
 
 export function rankDiffRows(rows: DiffRow[]): DiffRow[] {
   const rank = (f: string) => {
@@ -41,8 +42,15 @@ export interface DiffRow {
   direction: DiffDirection;
 }
 
+/** Short substance names so a corrected exposure fits on one line of the case card. */
+const SHORT_TOXIN: Record<string, string> = {
+  "70% dark chocolate": "70% dark",
+  "unsweetened baking chocolate": "baking chocolate",
+};
+
 export function formatDiffValue(field: string, v: unknown): string {
   if (v === null || v === undefined || v === "") return "—";
+  if (field === "toxinName") return SHORT_TOXIN[String(v)] ?? String(v);
   if (field === "doseMgKg" && typeof v === "number") return `${v.toFixed(1)} mg/kg`;
   if (field === "totalMg" && typeof v === "number") return `${Math.round(v)} mg`;
   if (field === "tier" && typeof v === "string" && v in TIER_TEXT) return TIER_TEXT[v as Tier];

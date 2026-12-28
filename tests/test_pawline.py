@@ -27,7 +27,9 @@ from server.session import CallSession, rollback, spoken_prefix_index
 from server.tools import ToolRunner, build_whisper
 
 AUTH = "test_auth_token_0123456789abcdef"
-BISCUIT_KG = 9.98
+BISCUIT_KG = 18.0  # PIN 2409 record (39.7 lb)
+BISCUIT_PIN = "2409"
+STATED_22LB_KG = 9.98  # unverified caller: "my 22 lb golden retriever"
 MOCHI_KG = 4.31
 
 
@@ -92,16 +94,28 @@ def enter_pin(ws, pin: str) -> list[dict]:
     return collect(ws)
 
 
-DEMO_STEP_2 = "Biscuit just ate half a bar of 70% dark chocolate about 15 minutes ago."
-DEMO_STEP_3 = "Wait — he actually ate TWO bars, not half a bar, and he's shaking!"
+DEMO_TS = Path(__file__).resolve().parent.parent / "web" / "src" / "lib" / "demo.ts"
+
+
+def demo_constant(name: str) -> str:
+    """Read a string literal from web/src/lib/demo.ts so the backend replays exactly what the UI sends."""
+    m = re.search(rf'export const {name} = "([^"]*)";', DEMO_TS.read_text(encoding="utf-8"))
+    assert m, f"{name} missing from demo.ts"
+    return m.group(1)
+
+
+DEMO_PIN = demo_constant("DEMO_PIN")
+DEMO_STEP_2 = demo_constant("DEMO_REPORT")
+DEMO_STEP_3 = demo_constant("DEMO_CUT_IN")
 
 
 # =============================================================== toxicology maths
 
 def test_weight_conversions_match_demo_records():
-    assert tx.lb_to_kg(22) == BISCUIT_KG
+    assert tx.lb_to_kg(22) == STATED_22LB_KG
     assert tx.lb_to_kg(9.5) == MOCHI_KG
     assert tx.kg_to_lb(9.98) == 22.0
+    assert tx.kg_to_lb(BISCUIT_KG) == 39.7
 
 
 def test_all_eight_toxins_modelled_for_dogs_and_cats():
@@ -124,20 +138,32 @@ def test_theobromine_content_per_ounce():
     assert tx.TOXINS["ibuprofen"].mg_per_unit["tablet"] == 200
 
 
-def test_demo_rev1_half_bar_dark_chocolate_is_monitor():
-    r = tx.assess("dark_chocolate", "dog", BISCUIT_KG, 0.5, "bar", 15)
+def test_unverified_22lb_half_bar_dark_chocolate_is_monitor():
+    r = tx.assess("dark_chocolate", "dog", STATED_22LB_KG, 0.5, "bar", 15)
     assert r["totalMg"] == 171.0
     assert r["doseMgKg"] == 17.1
     assert r["tier"] == "SAFE_MONITOR"
     assert r["nextThresholdMgKg"] == 20
 
 
-def test_demo_rev2_two_bars_dark_chocolate_is_critical():
-    r = tx.assess("dark_chocolate", "dog", BISCUIT_KG, 2, "bar", 15, ["tremors"])
+def test_unverified_22lb_two_bars_dark_chocolate_is_critical():
+    r = tx.assess("dark_chocolate", "dog", STATED_22LB_KG, 2, "bar", 15, ["tremors"])
     assert r["totalMg"] == 684.0
     assert r["doseMgKg"] == 68.5
     assert r["band"] == "SEIZURE / CRITICAL"
     assert r["tier"] == "CRITICAL_ER"
+
+
+def test_demo_rev1_three_bars_dark_chocolate_is_urgent_cardiac():
+    r = tx.assess("dark_chocolate", "dog", BISCUIT_KG, 3, "bar", 15)
+    assert (r["totalMg"], r["doseMgKg"], r["band"], r["tier"]) == (1026.0, 57.0, "CARDIAC", "URGENT_ER")
+    assert r["nextThresholdMgKg"] == 60
+
+
+def test_demo_rev2_four_squares_baking_chocolate_is_critical():
+    r = tx.assess("baking_chocolate", "dog", BISCUIT_KG, 4, "square", 15, ["tremors"])
+    assert (r["totalMg"], r["doseMgKg"], r["band"], r["tier"]) == (1560.0, 86.7, "SEIZURE / CRITICAL", "CRITICAL_ER")
+    assert r["escalatedBySymptoms"] is False  # the dose alone is critical; the tremors confirm it
 
 
 @pytest.mark.parametrize(
@@ -152,16 +178,16 @@ def test_dark_chocolate_threshold_boundaries(dose, tier, band):
 
 
 def test_milk_vs_baking_chocolate_same_weight_different_tiers():
-    milk = tx.assess("milk_chocolate", "dog", BISCUIT_KG, 1, "oz")
-    baking = tx.assess("baking_chocolate", "dog", BISCUIT_KG, 2, "square")
+    milk = tx.assess("milk_chocolate", "dog", STATED_22LB_KG, 1, "oz")
+    baking = tx.assess("baking_chocolate", "dog", STATED_22LB_KG, 2, "square")
     assert milk["doseMgKg"] == 5.8 and milk["tier"] == "SAFE_MONITOR"
     assert baking["doseMgKg"] == 78.2 and baking["tier"] == "CRITICAL_ER"
 
 
 @pytest.mark.parametrize("pieces,tier", [(1, "VET_CALLBACK"), (3, "URGENT_ER"), (20, "CRITICAL_ER")])
 def test_xylitol_hypoglycemia_and_hepatic_thresholds(pieces, tier):
-    r = tx.assess("xylitol", "dog", BISCUIT_KG, pieces, "piece")
-    assert r["doseMgKg"] == round(pieces * 300 / BISCUIT_KG, 1)
+    r = tx.assess("xylitol", "dog", STATED_22LB_KG, pieces, "piece")
+    assert r["doseMgKg"] == round(pieces * 300 / STATED_22LB_KG, 1)
     assert r["tier"] == tier
 
 
@@ -171,7 +197,7 @@ def test_xylitol_hypoglycemia_and_hepatic_thresholds(pieces, tier):
      (9, "CNS / CRITICAL", "CRITICAL_ER")],
 )
 def test_ibuprofen_dog_bands(tabs, band, tier):
-    r = tx.assess("ibuprofen", "dog", BISCUIT_KG, tabs, "tablet")
+    r = tx.assess("ibuprofen", "dog", STATED_22LB_KG, tabs, "tablet")
     assert (r["band"], r["tier"]) == (band, tier)
 
 
@@ -192,7 +218,7 @@ def test_grapes_any_ingestion_is_urgent_er_in_dogs():
 
 def test_lilies_emergency_in_cats_but_mild_gi_in_dogs():
     cat = tx.assess("lilies", "cat", MOCHI_KG, 1, "pollen")
-    dog = tx.assess("lilies", "dog", BISCUIT_KG, 3, "flower")
+    dog = tx.assess("lilies", "dog", STATED_22LB_KG, 3, "flower")
     assert cat["tier"] == "CRITICAL_ER" and "KIDNEY" in cat["band"]
     assert dog["tier"] == "SAFE_MONITOR" and dog["band"] == "MILD GI ONLY"
 
@@ -205,10 +231,10 @@ def test_acetaminophen_cats_critical_from_10_mg_per_kg():
 
 
 def test_acetaminophen_dogs_critical_from_75_mg_per_kg():
-    assert tx.assess("acetaminophen", "dog", BISCUIT_KG, 1, "tablet")["tier"] == "VET_CALLBACK"
-    r = tx.assess("acetaminophen", "dog", BISCUIT_KG, 3, "tablet")
+    assert tx.assess("acetaminophen", "dog", STATED_22LB_KG, 1, "tablet")["tier"] == "VET_CALLBACK"
+    r = tx.assess("acetaminophen", "dog", STATED_22LB_KG, 3, "tablet")
     assert r["doseMgKg"] == 97.7 and r["tier"] == "CRITICAL_ER"
-    assert tx.assess("acetaminophen", "dog", BISCUIT_KG, 2, "extra_strength")["totalMg"] == 1000
+    assert tx.assess("acetaminophen", "dog", STATED_22LB_KG, 2, "extra_strength")["totalMg"] == 1000
 
 
 def test_symptoms_raise_tier_floor_even_at_safe_dose():
@@ -219,11 +245,11 @@ def test_symptoms_raise_tier_floor_even_at_safe_dose():
 
 
 def test_never_advises_home_emesis_and_cites_contraindications():
-    late = tx.assess("dark_chocolate", "dog", BISCUIT_KG, 2, "bar", 150)
+    late = tx.assess("dark_chocolate", "dog", STATED_22LB_KG, 2, "bar", 150)
     assert late["emesis"]["homeInduction"] is False
     assert any("120 minutes" in c for c in late["emesis"]["contraindications"])
     assert late["emesis"]["vetMayConsider"] is False
-    seizing = tx.assess("xylitol", "dog", BISCUIT_KG, 3, "piece", 10, ["seizure"])
+    seizing = tx.assess("xylitol", "dog", STATED_22LB_KG, 3, "piece", 10, ["seizure"])
     assert any("aspiration" in c for c in seizing["emesis"]["contraindications"])
     caustic = tx.emesis_guidance("dog", 5, [], caustic=True)
     assert any("Caustic" in c for c in caustic["contraindications"])
@@ -233,7 +259,7 @@ def test_never_advises_home_emesis_and_cites_contraindications():
 
 
 def test_emesis_window_clock_counts_down():
-    r = tx.assess("dark_chocolate", "dog", BISCUIT_KG, 0.5, "bar", 15)
+    r = tx.assess("dark_chocolate", "dog", STATED_22LB_KG, 0.5, "bar", 15)
     assert r["emesis"]["windowRemainingMin"] == 105
     assert r["emesis"]["vetMayConsider"] is True
 
@@ -251,14 +277,23 @@ def test_invalid_inputs_are_rejected(args):
 # =============================================================== parsing & language
 
 def test_barge_in_correction_parses_two_bars_not_half():
-    p = parse_utterance(DEMO_STEP_3)
+    p = parse_utterance("Wait — he actually ate TWO bars, not half a bar, and he's shaking!")
     assert (p.amount, p.unit) == (2, "bar")
     assert "tremors" in p.symptoms and p.correction
 
 
+def test_demo_bilingual_cut_in_switches_substance_not_language():
+    p = parse_utterance(DEMO_STEP_3)
+    assert p.toxin == "baking_chocolate" and (p.amount, p.unit) == (4, "square")
+    assert "tremors" in p.symptoms and p.correction
+    assert detect_language_switch(DEMO_STEP_3, "en-US") is None
+    report = parse_utterance(DEMO_STEP_2)
+    assert (report.toxin, report.amount, report.unit, report.minutes_ago) == ("dark_chocolate", 3, "bar", 15)
+
+
 def test_unverified_caller_species_weight_and_amount():
     p = parse_utterance("My 22 lb golden retriever just ate half a bar of 70% dark chocolate!")
-    assert p.species == "dog" and p.weight_kg == BISCUIT_KG
+    assert p.species == "dog" and p.weight_kg == STATED_22LB_KG
     assert p.toxin == "dark_chocolate" and (p.amount, p.unit) == (0.5, "bar")
     assert p.minutes_ago == 5
 
@@ -390,7 +425,7 @@ def test_handoff_twiml_without_vet_line_or_payload(client):
 
 def test_pin_lookup_loads_biscuit_and_mochi(tmp_path, clock):
     r, s = runner_for(tmp_path, clock)
-    res = r.call("lookup_pet_record", {"pin": "3104"})
+    res = r.call("lookup_pet_record", {"pin": BISCUIT_PIN})
     assert res["pet"]["name"] == "Biscuit" and res["pet"]["weightKg"] == BISCUIT_KG
     assert res["pet"]["allergies"] == "Sulfa drugs" and res["pet"]["age"] == "11 months"
     r2, _ = runner_for(tmp_path, clock)
@@ -399,16 +434,28 @@ def test_pin_lookup_loads_biscuit_and_mochi(tmp_path, clock):
     assert (mochi["species"], mochi["weightKg"], mochi["owner"], mochi["chronic"]) == ("cat", MOCHI_KG, "Carlos Mendez", "Mild asthma")
 
 
+def test_retired_v2_seed_rows_are_removed_on_startup(tmp_path):
+    path = str(tmp_path / "upgrade.db")
+    old = Database(path)
+    old.conn.execute("INSERT INTO pets VALUES ('3104','Biscuit','dog','Golden Retriever','male',22,9.98,'11 months',"
+                     "'Maya Chen',NULL,'Sulfa drugs',NULL,'Northgate Family Vet')")
+    old.conn.execute("INSERT INTO clinics VALUES ('cascade','Cascade 24h Vet ER','1420 Alder Way N','+1',3.1,8,1,0,0.68,0.3,'CAS')")
+    old.close()
+    db = Database(path)
+    assert db.pet_by_pin("3104") is None and db.pet_by_pin("2409")["weight_kg"] == 18.0
+    assert [c["id"] for c in db.clinics()] == ["lakeunion", "harborview", "metro"]
+
+
 def test_pin_five_failures_lock_for_sixty_seconds(tmp_path, clock):
     r, s = runner_for(tmp_path, clock)
     remaining = [r.call("lookup_pet_record", {"pin": "0000"})["attemptsRemaining"] for _ in range(5)]
     assert remaining == [4, 3, 2, 1, 0]
-    locked = r.call("lookup_pet_record", {"pin": "3104"})
+    locked = r.call("lookup_pet_record", {"pin": BISCUIT_PIN})
     assert locked["locked"] is True and locked["found"] is False and 0 < locked["retryInSeconds"] <= 60
     clock.advance(59)
-    assert r.call("lookup_pet_record", {"pin": "3104"})["locked"] is True
+    assert r.call("lookup_pet_record", {"pin": BISCUIT_PIN})["locked"] is True
     clock.advance(2)
-    assert r.call("lookup_pet_record", {"pin": "3104"})["found"] is True
+    assert r.call("lookup_pet_record", {"pin": BISCUIT_PIN})["found"] is True
     assert s.pin_failures == 0
 
 
@@ -419,36 +466,38 @@ def test_pin_lockout_persists_per_caller_across_calls(tmp_path, clock):
         s = CallSession(session_id=f"CA{i}", mode="twilio", caller="+12065550100")
         ToolRunner(s, db, settings, clock=clock).call("lookup_pet_record", {"pin": "9999"})
     fresh = CallSession(session_id="CA-new", mode="twilio", caller="+12065550100")
-    assert ToolRunner(fresh, db, settings, clock=clock).call("lookup_pet_record", {"pin": "3104"})["locked"]
+    assert ToolRunner(fresh, db, settings, clock=clock).call("lookup_pet_record", {"pin": BISCUIT_PIN})["locked"]
 
 
 def test_tool_calls_are_audited_in_sqlite_wal(tmp_path, clock):
     r, s = runner_for(tmp_path, clock)
-    r.call("lookup_pet_record", {"pin": "3104"})
+    r.call("lookup_pet_record", {"pin": BISCUIT_PIN})
     r.call("calculate_toxin_risk", {"toxin": "dark_chocolate", "amount": 0.5, "unit": "bar"})
     r.call("calculate_toxin_risk", {"toxin": "arsenic", "amount": 1})
     rows = r.db.tool_calls("SIM-unit")
     assert [row["name"] for row in rows] == ["lookup_pet_record", "calculate_toxin_risk", "calculate_toxin_risk"]
     assert rows[2]["ok"] == 0 and all(row["latency_ms"] >= 0 for row in rows)
     assert r.db.journal_mode() == "wal"
-    assert s.tools[1]["result"]["doseMgKg"] == 17.1
+    assert s.tools[1]["result"]["doseMgKg"] == 9.5
 
 
 def test_case_revision_diff_and_bay_priority(tmp_path, clock):
     r, s = runner_for(tmp_path, clock)
-    r.call("lookup_pet_record", {"pin": "3104"})
-    r.call("calculate_toxin_risk", {"toxin": "dark_chocolate", "amount": 0.5, "unit": "bar"})
+    r.call("lookup_pet_record", {"pin": BISCUIT_PIN})
+    r.call("calculate_toxin_risk", {"toxin": "dark_chocolate", "amount": 3, "unit": "bar"})
     r.call("find_nearest_er_clinics", {})
     rev1 = r.call("create_or_update_triage_case", {})
     assert rev1["case"]["caseId"] == "PAW-4091" and rev1["case"]["revision"] == 1
-    assert rev1["case"]["erBayPriority"] == "P4" and rev1["case"]["erClinicName"] == "Cascade 24h Vet ER"
+    assert rev1["case"]["erBayPriority"] == "P2" and rev1["case"]["erClinicName"] == "Lake Union 24/7 Pet ER"
     assert r.call("create_or_update_triage_case", {})["action"] == "unchanged"
-    r.call("calculate_toxin_risk", {"toxin": "dark_chocolate", "amount": 2, "unit": "bar", "symptoms": ["tremors"]})
+    r.call("calculate_toxin_risk", {"toxin": "baking_chocolate", "amount": 4, "unit": "square", "symptoms": ["tremors"]})
     rev2 = r.call("create_or_update_triage_case", {"reason": "barge-in"})
     diff = {d["field"]: (d["before"], d["after"]) for d in rev2["diff"]}
-    assert diff["doseMgKg"] == (17.1, 68.5)
-    assert diff["tier"] == ("SAFE_MONITOR", "CRITICAL_ER")
-    assert diff["erBayPriority"] == ("P4", "P1")
+    assert diff["doseMgKg"] == (57.0, 86.7)
+    assert diff["tier"] == ("URGENT_ER", "CRITICAL_ER")
+    assert diff["erBayPriority"] == ("P2", "P1")
+    assert diff["toxinName"] == ("70% dark chocolate", "unsweetened baking chocolate")
+    assert diff["amount"] == ("3 bars", "4 squares")
     assert [rv["revision"] for rv in r.db.case_revisions("PAW-4091")] == [1, 2]
 
 
@@ -456,9 +505,9 @@ def test_er_clinics_and_dialysis_routing(tmp_path, clock):
     r, s = runner_for(tmp_path, clock)
     res = r.call("find_nearest_er_clinics", {})
     names = [(c["name"], c["distance_mi"], c["wait_min"]) for c in res["clinics"]]
-    assert names == [("Cascade 24h Vet ER", 3.1, 8), ("Harborview Animal Urgent Care", 5.4, 15),
+    assert names == [("Lake Union 24/7 Pet ER", 3.1, 8), ("Harborview Animal Urgent Care", 5.4, 15),
                      ("Metro Veterinary Specialists", 8.2, 22)]
-    assert res["recommendedId"] == "cascade"
+    assert res["recommendedId"] == "lakeunion"
     assert r.call("find_nearest_er_clinics", {"needs_dialysis": True})["recommendedId"] == "metro"
 
 
@@ -467,12 +516,12 @@ def test_sms_sends_via_twilio_when_configured(tmp_path, clock):
     r, s = runner_for(tmp_path, clock, twilio_account_sid="AC1", twilio_auth_token="x", twilio_from_number="+12065550000")
     r.sms_sender = lambda to, body: sent.append((to, body)) or "SM123"
     s.mode, s.caller = "twilio", "+12065550100"
-    r.call("lookup_pet_record", {"pin": "3104"})
+    r.call("lookup_pet_record", {"pin": BISCUIT_PIN})
     r.call("calculate_toxin_risk", {"toxin": "dark_chocolate", "amount": 0.5, "unit": "bar"})
     r.call("create_or_update_triage_case", {})
     card = r.call("send_sms_care_card", {})
     assert card["status"] == "sent" and card["sid"] == "SM123" and card["to"] == "•••• 0100"
-    assert "17.1 mg/kg" in sent[0][1] and "PAW-4091 Rev 1" in sent[0][1]
+    assert "9.5 mg/kg" in sent[0][1] and "PAW-4091 Rev 1" in sent[0][1]
     assert "Do NOT induce vomiting" in sent[0][1]
 
 
@@ -480,7 +529,7 @@ def test_whisper_briefing_contents():
     case = {"caseId": "PAW-4091", "revision": 2, "tier": "CRITICAL_ER", "petName": "Biscuit", "breed": "Golden Retriever",
             "species": "dog", "weightKg": 9.98, "toxinName": "70% dark chocolate", "amount": "2 bars", "totalMg": 684.0,
             "compound": "theobromine", "doseMgKg": 68.5, "minutesSinceIngestion": 15, "symptoms": "tremors",
-            "allergies": "Sulfa drugs", "erBayCode": "CAS-R1", "erClinicName": "Cascade 24h Vet ER"}
+            "allergies": "Sulfa drugs", "erBayCode": "LKU-R1", "erClinicName": "Lake Union 24/7 Pet ER"}
     w = build_whisper(case, "es-US")
     assert "68.5 milligrams per kilogram" in w and "revision 2" in w and "Allergy: Sulfa drugs" in w
     assert "Owner is speaking Spanish" in w
@@ -494,7 +543,7 @@ def run_demo(client) -> dict:
     with client.websocket_connect("/ws/relay?sim=1") as ws:
         ws.send_json(setup_frame())
         out["greeting"] = text_of(collect(ws))
-        out["pin"] = text_of(enter_pin(ws, "3104"))
+        out["pin"] = text_of(enter_pin(ws, DEMO_PIN))
         ws.send_json({"type": "prompt", "voicePrompt": DEMO_STEP_2, "lang": "en-US", "last": True})
         out["rev1"] = text_of(collect(ws))
         heard = out["rev1"][:140]
@@ -510,16 +559,18 @@ def run_demo(client) -> dict:
 def test_full_call_flow_pin_rev1_barge_in_rev2_handoff(client):
     d = run_demo(client)
     assert "4-digit clinic PIN" in d["greeting"] and "Para español" in d["greeting"]
-    assert "Biscuit" in d["pin"] and "22-pound golden retriever" in d["pin"] and "sulfa" in d["pin"]
-    assert "17.1 milligrams per kilogram" in d["rev1"] and "PAW 4091" in d["rev1"]
+    assert "Biscuit" in d["pin"] and "39.7-pound golden retriever" in d["pin"] and "sulfa" in d["pin"]
+    assert "57.0 milligrams per kilogram" in d["rev1"] and "PAW 4091" in d["rev1"]
+    assert "Lake Union 24/7 Pet ER" in d["rev1"] and "cardiac range" in d["rev1"]
     assert "vomit" in d["rev1"]
-    assert "68.5 milligrams per kilogram" in d["rev2"] and "revision 2" in d["rev2"]
+    assert "86.7 milligrams per kilogram" in d["rev2"] and "revision 2" in d["rev2"]
+    assert "unsweetened baking chocolate" in d["rev2"]
     assert "connecting you to the on-call emergency vet" in d["rev2"]
     end = d["end"]
     assert end["type"] == "end"
     payload = json.loads(end["handoffData"])
     assert payload == {**payload, "reason": "er_vet_handoff", "caseId": "PAW-4091", "revision": 2,
-                       "tier": "CRITICAL_ER", "doseMgKg": 68.5}
+                       "tier": "CRITICAL_ER", "doseMgKg": 86.7}
     snap = d["snapshot"]
     assert snap["status"] == "handoff"
     assert [t["name"] for t in snap["tools"]] == [
@@ -528,16 +579,17 @@ def test_full_call_flow_pin_rev1_barge_in_rev2_handoff(client):
         "calculate_toxin_risk", "find_nearest_er_clinics", "create_or_update_triage_case", "send_sms_care_card",
         "escalate_er_vet_handoff",
     ]
-    assert len(snap["sms"]) == 2 and "Rev 2" in snap["sms"][1]["body"] and "68.5 mg/kg" in snap["sms"][1]["body"]
-    assert snap["case"]["revision"] == 2 and snap["case"]["erBayCode"] == "CAS-R1"
+    assert len(snap["sms"]) == 2 and "Rev 2" in snap["sms"][1]["body"] and "86.7 mg/kg" in snap["sms"][1]["body"]
+    assert snap["case"]["revision"] == 2 and snap["case"]["erBayCode"] == "LKU-R1"
     assert snap["handoff"]["handoffData"]["caseId"] == "PAW-4091"
     assert "Allergy: Sulfa drugs" in snap["handoff"]["whisper"]
-    assert snap["assessmentHistory"][0]["doseMgKg"] == 17.1
+    assert snap["assessmentHistory"][0]["doseMgKg"] == 57.0
+    assert snap["assessmentHistory"][0]["tier"] == "URGENT_ER"
 
 
 def test_barge_in_rolls_back_unread_tts_in_transcript(client):
     snap = run_demo(client)["snapshot"]
-    rev1 = next(t for t in snap["transcript"] if t["role"] == "agent" and "17.1" in t["text"])
+    rev1 = next(t for t in snap["transcript"] if t["role"] == "agent" and "57.0" in t["text"])
     assert rev1["spoken"] and rev1["rolledBack"]
     assert rev1["text"].startswith(rev1["spoken"])
     assert rev1["text"].endswith(rev1["rolledBack"])
@@ -545,13 +597,134 @@ def test_barge_in_rolls_back_unread_tts_in_transcript(client):
     diff_fields = [d["field"] for d in snap["revisions"][1]["diff"]]
     assert diff_fields[:3] == ["doseMgKg", "tier", "erBayPriority"]
     assert "barge-in" in snap["revisions"][1]["reason"]
+    assert "substance 70% dark chocolate → unsweetened baking chocolate" in snap["revisions"][1]["reason"]
 
 
 def test_whisper_endpoint_reads_case_from_db(client):
     run_demo(client)
     x = client.post("/twiml/whisper?case=PAW-4091&rev=2").text
-    assert "<Say" in x and "68.5 milligrams per kilogram" in x and "Biscuit" in x
+    assert "<Say" in x and "86.7 milligrams per kilogram" in x and "Biscuit" in x
     assert "Unverified" in client.post("/twiml/whisper?case=DROP TABLE").text
+
+
+# =============================================================== v2.1 guided replay (?demo=1)
+
+# The inbound frames of one replay, in order. web/src/lib/demo.test.ts asserts the browser sends the same list.
+REPLAY_FRAMES = ["setup", "interrupt", "dtmf", "dtmf", "dtmf", "dtmf", "prompt", "interrupt", "prompt"]
+
+
+def replay(client, path: str, sid: str) -> dict:
+    """Drive the exact frames the `Demo Call ▶` replay sends (constants read from web/src/lib/demo.ts)."""
+    out: dict = {}
+    with client.websocket_connect(path) as ws:
+        ws.send_json(setup_frame(sid))
+        out["greeting"] = text_of(collect(ws))
+        # The first PIN key lands while the greeting is still playing.
+        ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": out["greeting"][:30].rsplit(" ", 1)[0],
+                      "durationUntilInterruptMs": 2000})
+        out["pin"] = text_of(enter_pin(ws, DEMO_PIN))
+        ws.send_json({"type": "prompt", "voicePrompt": DEMO_STEP_2, "lang": "en-US", "last": True})
+        out["rev1"] = text_of(collect(ws))
+        heard = out["rev1"][: len(out["rev1"]) // 3].rsplit(" ", 1)[0]  # cut in mid-sentence
+        ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": heard, "durationUntilInterruptMs": 4600})
+        ws.send_json({"type": "prompt", "voicePrompt": DEMO_STEP_3, "lang": "en-US", "last": True})
+        frames = collect(ws, stop_on_end=True)
+        out["rev2"] = text_of(frames)
+        out["end"] = json.loads(frames[-1]["handoffData"])
+    out["sid"] = "SIM-DEMO-" + sid[4:] if "demo=1" in path else sid
+    out["snapshot"] = client.get(f"/api/sessions/{out['sid']}").json()
+    return out
+
+
+def test_demo_flag_is_gated_to_the_browser_simulator(tmp_path, clock):
+    app = create_app(make_settings(tmp_path), clock=clock)
+    reg = app.state.registry
+    with TestClient(app) as c:
+        with c.websocket_connect("/ws/relay?sim=1&demo=1") as ws:
+            ws.send_json(setup_frame("SIM-gate-a"))
+            collect(ws)
+        with c.websocket_connect("/ws/relay?sim=1&demo=true") as ws:
+            ws.send_json(setup_frame("SIM-DEMO-gate-b"))  # a client can't self-label as a demo
+            collect(ws)
+        with c.websocket_connect("/ws/relay?demo=1") as ws:  # real-call path ignores demo=1
+            ws.send_json(setup_frame("SIM-DEMO-gate-c"))
+            collect(ws)
+    a, b, real = reg.get("SIM-DEMO-gate-a"), reg.get("SIM-gate-b"), reg.get("CADEMO-gate-c")
+    assert a is not None and a.demo and a.mode == "sim" and a.snapshot()["demo"] is True
+    assert b is not None and not b.demo and reg.get("SIM-DEMO-gate-b") is None
+    assert real is not None and not real.demo and real.mode == "twilio"
+    assert reg.latest_id == "CADEMO-gate-c"
+
+    locked = create_app(make_settings(tmp_path, allow_simulator=False), clock=clock)
+    with TestClient(locked) as c, pytest.raises(WebSocketDisconnect):
+        with c.websocket_connect("/ws/relay?sim=1&demo=1") as ws:
+            ws.receive_text()
+
+
+def test_demo_replay_is_isolated_from_visitor_sessions_and_the_database(tmp_path, clock):
+    app = create_app(make_settings(tmp_path), clock=clock)
+    db, reg = app.state.db, app.state.registry
+    with TestClient(app) as c:
+        visitor = replay(c, "/ws/relay?sim=1", "SIM-visitor-1")
+        demo = replay(c, "/ws/relay?sim=1&demo=1", "SIM-replay-1")
+        assert demo["sid"] == "SIM-DEMO-replay-1" and demo["snapshot"]["demo"] is True
+        # The operator `live` feed and latest-session API still point at the visitor.
+        assert reg.latest_id == "SIM-visitor-1"
+        assert c.get("/api/sessions/live").json()["sessionId"] == "SIM-visitor-1"
+        # Fresh unsaved store: the replay wrote nothing to SQLite and didn't consume a case number.
+        assert db.tool_calls("SIM-DEMO-replay-1") == [] and db.sms_for_session("SIM-DEMO-replay-1") == []
+        assert [r["revision"] for r in db.case_revisions("PAW-4091")] == [1, 2]
+        assert db.get_case("PAW-4091")["session_id"] == "SIM-visitor-1"
+        assert db.next_case_id() == "PAW-4092"
+        # Resetting a demo session never writes PIN state into the real database.
+        c.post("/api/sessions/SIM-DEMO-replay-1/reset")
+        assert db.pin_state("session:SIM-DEMO-replay-1") == {"failures": 0, "locked_until": 0.0}
+        with db._lock:
+            assert db.conn.execute("SELECT COUNT(*) FROM pin_attempts WHERE key LIKE '%DEMO%'").fetchone()[0] == 0
+    assert visitor["snapshot"]["demo"] is False
+
+
+def test_demo_sessions_never_reach_the_live_operator_feed(clock):
+    import asyncio
+
+    from server.main import ConsoleHub
+
+    class FakeWS:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+
+        async def send_text(self, text: str) -> None:
+            self.sent.append(text)
+
+    hub, live, own = ConsoleHub(clock), FakeWS(), FakeWS()
+    hub.add("live", live)
+    hub.add("SIM-DEMO-x", own)
+    asyncio.run(hub.publish(CallSession(session_id="SIM-DEMO-x", demo=True)))
+    assert len(own.sent) == 1 and live.sent == []
+    asyncio.run(hub.publish(CallSession(session_id="SIM-visitor")))
+    assert len(live.sent) == 1
+
+
+def test_demo_replay_parity_with_a_visitor_call_on_ws_relay(client):
+    demo = replay(client, "/ws/relay?sim=1&demo=1", "SIM-parity-demo")
+    visitor = replay(client, "/ws/relay?sim=1", "SIM-parity-visitor")
+    for key in ("greeting", "pin", "rev1", "rev2"):
+        assert demo[key] == visitor[key], key
+    strip = lambda d: {k: v for k, v in d.items() if k != "sessionId"}  # noqa: E731
+    assert strip(demo["end"]) == strip(visitor["end"])
+    # The scripted crisis: PIN 2409 → Biscuit 18 kg → 57.0 mg/kg URGENT at Lake Union → barge-in → 86.7 CRITICAL.
+    snap = demo["snapshot"]
+    assert snap["pet"]["name"] == "Biscuit" and snap["pet"]["weightKg"] == BISCUIT_KG
+    assert [(h["doseMgKg"], h["tier"]) for h in snap["assessmentHistory"]] == [(57.0, "URGENT_ER")]
+    assert (snap["assessment"]["doseMgKg"], snap["assessment"]["tier"]) == (86.7, "CRITICAL_ER")
+    assert snap["revisions"][0]["data"]["erClinicName"] == "Lake Union 24/7 Pet ER"
+    assert snap["revisions"][0]["data"]["erBayPriority"] == "P2" and snap["case"]["erBayPriority"] == "P1"
+    assert [f["data"]["type"] for f in snap["frames"] if f["dir"] == "in"] == REPLAY_FRAMES
+    greeting, rev1 = [t for t in snap["transcript"] if t["role"] == "agent" and t.get("rolledBack")]
+    assert greeting["text"].startswith("Pawline pet emergency line") and greeting["interruptedAtMs"] == 2000
+    assert "57.0" in rev1["text"] and rev1["interruptedAtMs"] == 4600
+    assert snap["handoff"]["status"] == "bridging" and len(snap["sms"]) == 2
+    assert demo["end"]["caseId"] == visitor["end"]["caseId"] == "PAW-4091"  # demo store didn't consume a number
 
 
 def test_live_spanish_switch_mid_call(client):
