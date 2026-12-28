@@ -1,0 +1,187 @@
+import {
+  DEFAULT_BANDS, TIER_PRIORITY, TIER_TONE, bandAt, projectBands, scaleMaxFor, sentenceCase, spectrumGradient, tierHeadline, ticksFor, valueToX,
+} from "../lib/meter";
+import type { Assessment, CaseData, Pet } from "../lib/types";
+
+interface Props {
+  assessment: Assessment | null;
+  caseData: CaseData | null;
+  pet: Pet | null;
+  previousDose?: number | null;
+  previousRevision?: number | null;
+}
+
+export function fmtDose(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+function plural(n: number, unit: string): string {
+  const u = unit.trim();
+  if (!u) return fmtDose(n);
+  return `${fmtDose(n)} ${n === 1 || u.endsWith("s") ? u : `${u}s`}`;
+}
+
+/** One-line plain-English case summary, e.g. "2 bars of 70% dark chocolate (684 mg theobromine) · Ingested ~15 min ago · …". */
+export function heroSummary(a: Assessment | null, c: CaseData | null): string[] {
+  if (!a) return [];
+  const amount = c?.amount || plural(a.amount, a.unit);
+  const parts = [a.anyExposure ? `${amount} of ${a.toxinName}` : `${amount} of ${a.toxinName} (${Math.round(a.totalMg)} mg ${a.compound})`];
+  const mins = a.minutesSinceIngestion ?? c?.minutesSinceIngestion ?? null;
+  if (mins !== null && Number.isFinite(mins)) parts.push(`Ingested ~${Math.max(0, Math.round(mins))} min ago`);
+  if (c?.erBayCode && c.erClinicName) parts.push(`Bay ${c.erBayCode} held at ${c.erClinicName}`);
+  return parts;
+}
+
+export function emesisCallout(a: Assessment | null): { text: string; crit: boolean } | null {
+  const e = a?.emesis;
+  if (!e) return null;
+  const blocked = e.contraindications.filter((x) => !x.startsWith("Hydrogen")).length > 0;
+  if (blocked) return { text: "Emesis contraindicated", crit: true };
+  if (e.vetMayConsider) return { text: `Emesis vet-directed only · ${e.windowRemainingMin ?? "?"} min window`, crit: false };
+  return { text: "Do not induce vomiting at home", crit: false };
+}
+
+export function ClinicalHero({ assessment: a, caseData: c, pet, previousDose = null, previousRevision = null }: Props) {
+  const tier = c?.tier ?? a?.tier ?? null;
+  const tone = tier ? TIER_TONE[tier] : "idle";
+  const name = c?.petName ?? pet?.name ?? null;
+  const rev = c?.revision ?? a?.revision ?? null;
+  const summary = heroSummary(a, c);
+  const emesis = emesisCallout(a);
+
+  let title: string;
+  if (tier) title = tierHeadline(tier, name);
+  else if (pet) title = `${pet.name}'s record is open`;
+  else title = "Ready for the next caller";
+
+  const pill = tier
+    ? [TIER_PRIORITY[tier], c ? `Case ${c.caseId}` : "Case pending", rev ? `Rev ${rev}` : null].filter(Boolean).join(" · ")
+    : pet
+      ? "Record verified · Listening for the exposure"
+      : "No active case · Line idle";
+
+  return (
+    <section className="hero" aria-label="Clinical summary">
+      <span className={`status-pill tone-${tone}`}>
+        <i aria-hidden />
+        {pill}
+      </span>
+      <h1 className="hero-title">{title}</h1>
+
+      <div className="hero-row">
+        <div className="figure">
+          <span className="figure-num" data-testid="dose">
+            {a ? (a.anyExposure ? "Any" : fmtDose(a.doseMgKg)) : "—"}
+          </span>
+          <span className="figure-unit">{a?.anyExposure ? "exposure" : "mg/kg"}</span>
+        </div>
+        <div className="hero-summary">
+          {summary.length ? (
+            <p className="hero-lede">
+              {summary.map((s, i) => (
+                <span key={i}>
+                  {i > 0 && <span className="sep"> · </span>}
+                  {s}
+                </span>
+              ))}
+            </p>
+          ) : (
+            <p className="hero-lede muted">
+              {pet
+                ? `Pawline is listening for what ${pet.name} ate and when. The dose is computed from the ${pet.weightLb} lb record weight.`
+                : "Answer the line to begin. Pawline converts what the pet ate into a mg/kg dose and holds an ER bay when it crosses a threshold."}
+            </p>
+          )}
+          {a && (
+            <div className="hero-chips">
+              {emesis && <span className={`callout${emesis.crit ? " callout-crit" : ""}`}>{emesis.text}</span>}
+              <span className="callout callout-quiet">Expected signs: {a.expectedSigns}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <DoseSpectrum assessment={a} previousDose={previousDose} previousRevision={previousRevision} />
+    </section>
+  );
+}
+
+export function DoseSpectrum({
+  assessment: a,
+  previousDose = null,
+  previousRevision = null,
+}: {
+  assessment: Assessment | null;
+  previousDose?: number | null;
+  previousRevision?: number | null;
+}) {
+  const bands = a?.bands?.length ? a.bands : DEFAULT_BANDS;
+  const any = a?.anyExposure ?? false;
+  const dose = a && !any ? a.doseMgKg : null;
+  const prev = !any && previousDose !== null && previousDose !== dose ? previousDose : null;
+  const max = any ? 1 : scaleMaxFor(bands, dose, prev);
+  const projected = any ? [] : projectBands(bands, max, 0, 100);
+  const ticks = any ? [] : ticksFor(bands, max);
+  const x = dose !== null ? valueToX(dose, max, 0, 100) : null;
+  const px = prev !== null ? valueToX(prev, max, 0, 100) : null;
+  const active = a && !any ? bandAt(bands, a.doseMgKg).label : null;
+  const rev = a?.revision ?? null;
+  const background = any ? "linear-gradient(90deg, #E05A3F 0%, #C0312B 100%)" : spectrumGradient(bands, max);
+
+  return (
+    <div className="spectrum" role="img" aria-label={a ? `${any ? "Any exposure" : `${fmtDose(a.doseMgKg)} mg/kg`}, ${sentenceCase(a.band)}` : "No dose calculated"}>
+      <div className="spectrum-head">
+        <span className="spectrum-title">
+          {a ? (any ? `${a.toxinName} in a ${a.species}: dose-independent` : `${sentenceCase(a.compound)} dose in a ${a.species}`) : "Reference: theobromine in dogs"}
+        </span>
+        {prev !== null && dose !== null ? (
+          <span className="delta" data-testid="dose-jump">
+            Rev {previousRevision ?? 1} ({fmtDose(prev)}) <span className="delta-arrow">→</span> Rev {rev ?? (previousRevision ?? 1) + 1} ({fmtDose(dose)})
+            <span className={`delta-chip ${dose > prev ? "up" : "down"}`}>
+              {dose > prev ? "+" : "−"}
+              {fmtDose(Math.abs(dose - prev))}
+            </span>
+          </span>
+        ) : a && !any ? (
+          <span className="delta muted">{a.formula}</span>
+        ) : null}
+      </div>
+
+      {!any && (
+        <div className="spectrum-bands" aria-hidden>
+          {projected.map((b) => (
+            <span key={b.label} className={`band-label${active === b.label ? " on" : ""}`} style={{ left: `${b.x}%`, width: `${b.width}%` }}>
+              {sentenceCase(b.label)}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="track" style={{ background }}>
+        <span className="track-sheen" aria-hidden />
+        {projected.slice(1).map((b) => (
+          <span key={`n-${b.label}`} className="notch" style={{ left: `${b.x}%` }} aria-hidden />
+        ))}
+        {px !== null && <span className="ghost" style={{ left: `${px}%` }} data-testid="rev-prev" title={`Rev ${previousRevision ?? 1}`} />}
+        {x !== null && <span className="bead" style={{ left: `${x}%` }} data-testid="needle" />}
+      </div>
+
+      {any ? (
+        <div className="spectrum-any">Any exposure is {sentenceCase(a!.band)}</div>
+      ) : (
+        <div className="ticks" aria-hidden>
+          {ticks.map((t) => {
+            const tx = valueToX(t, max, 0, 100);
+            const last = t >= max;
+            return (
+              <span key={t} className={`tick${t === 0 ? " first" : last ? " last" : ""}`} style={{ left: `${tx}%` }}>
+                {fmtDose(t)}
+                {last ? " mg/kg" : ""}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

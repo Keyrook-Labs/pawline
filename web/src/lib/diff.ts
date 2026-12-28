@@ -1,17 +1,35 @@
 import type { DiffEntry, Revision, Tier } from "./types";
 
+const TIER_TEXT: Record<Tier, string> = {
+  SAFE_MONITOR: "Safe to monitor",
+  VET_CALLBACK: "Vet callback",
+  URGENT_ER: "Urgent ER",
+  CRITICAL_ER: "Critical ER",
+};
+
 const TIER_ORDER: Tier[] = ["SAFE_MONITOR", "VET_CALLBACK", "URGENT_ER", "CRITICAL_ER"];
 
 export const FIELD_LABELS: Record<string, string> = {
-  doseMgKg: "doseMgKg",
-  tier: "tier",
-  erBayPriority: "erBayPriority",
-  erBayCode: "erBayCode",
-  amount: "amount",
-  totalMg: "totalMg",
-  symptoms: "symptoms",
-  erClinicName: "erClinic",
+  doseMgKg: "Dose",
+  tier: "Triage level",
+  erBayPriority: "Priority",
+  erBayCode: "ER bay",
+  amount: "Amount eaten",
+  totalMg: "Total toxin",
+  symptoms: "Signs",
+  erClinicName: "ER clinic",
 };
+
+/** Display order for "What changed": the clinically loudest fields first. */
+export const FIELD_PRIORITY = ["doseMgKg", "erBayPriority", "symptoms", "tier", "amount", "erBayCode", "totalMg", "erClinicName"];
+
+export function rankDiffRows(rows: DiffRow[]): DiffRow[] {
+  const rank = (f: string) => {
+    const i = FIELD_PRIORITY.indexOf(f);
+    return i < 0 ? FIELD_PRIORITY.length : i;
+  };
+  return [...rows].sort((a, b) => rank(a.field) - rank(b.field));
+}
 
 export type DiffDirection = "up" | "down" | "changed";
 
@@ -27,6 +45,8 @@ export function formatDiffValue(field: string, v: unknown): string {
   if (v === null || v === undefined || v === "") return "—";
   if (field === "doseMgKg" && typeof v === "number") return `${v.toFixed(1)} mg/kg`;
   if (field === "totalMg" && typeof v === "number") return `${Math.round(v)} mg`;
+  if (field === "tier" && typeof v === "string" && v in TIER_TEXT) return TIER_TEXT[v as Tier];
+  if (field === "symptoms" && (v === "none reported" || v === "none")) return "None";
   return String(v);
 }
 

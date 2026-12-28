@@ -55,10 +55,12 @@ export function Inspector(p: Props) {
   const tw = (p.health?.twilio ?? {}) as Record<string, boolean>;
   return (
     <aside className="drawer" aria-label="Protocol inspector">
-      <header className="card-head">
-        <h2>Protocol Inspector</h2>
-        <span className="card-sub mono">{p.sessionId ?? "no session"}</span>
-        <button className="btn btn-quiet" onClick={p.onClose}>
+      <header className="drawer-head">
+        <div>
+          <h2>Protocol inspector</h2>
+          <p className="section-sub mono">{p.sessionId ?? "No session yet"}</p>
+        </div>
+        <button className="btn btn-soft" onClick={p.onClose}>
           Close
         </button>
       </header>
@@ -68,7 +70,7 @@ export function Inspector(p: Props) {
           {p.frames.length === 0 && <li className="muted">No frames yet.</li>}
           {[...p.frames].reverse().map((f, i) => (
             <li key={`${f.at}-${i}`} className={`frame frame-${f.dir}`}>
-              <span className="frame-dir">{f.dir === "in" ? "TWILIO →" : "→ TWILIO"}</span>
+              <span className="frame-dir">{f.dir === "in" ? "Twilio →" : "→ Twilio"}</span>
               <span className="frame-type">{String(f.data.type)}</span>
               <span className="frame-sum">{frameSummary(f)}</span>
             </li>
@@ -94,7 +96,7 @@ export function Inspector(p: Props) {
         </label>
         <div className="row">
           <input id="dial" value={to} onChange={(e) => setTo(e.target.value)} placeholder="+12065550123" inputMode="tel" />
-          <button className="btn" onClick={dial} disabled={!/^\+[1-9]\d{7,14}$/.test(to)}>
+          <button className="btn btn-soft" onClick={dial} disabled={!/^\+[1-9]\d{7,14}$/.test(to)}>
             Call
           </button>
         </div>
@@ -102,14 +104,14 @@ export function Inspector(p: Props) {
       </div>
       <div className="drawer-section">
         <div className="k">Deployment</div>
-        <ul className="caps mono">
+        <ul className="caps">
           <li>LLM · {String(p.health?.llm ?? "?")}</li>
           <li>Signature validation · {tw.signatureValidation ? "on" : "off"}</li>
           <li>Twilio SMS · {tw.sms ? "configured" : "preview only"}</li>
           <li>Voice SDK · {tw.voiceSdk ? "configured" : "not configured"}</li>
           <li>ER DVM line · {tw.erVetLine ? "configured" : "not configured"}</li>
         </ul>
-        <button className="btn btn-quiet" onClick={p.onReset} disabled={!p.sessionId}>
+        <button className="btn btn-soft" onClick={p.onReset} disabled={!p.sessionId}>
           Reset session
         </button>
       </div>

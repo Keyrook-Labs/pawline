@@ -4,26 +4,32 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { CareCards } from "./components/CareCards";
-import { ErBayMap, MAP_H, MAP_W } from "./components/ErBayMap";
+import { AuditLog, summarizeTool } from "./components/AuditLog";
+import { CaseCard, LatestExchange, latestExchange } from "./components/CaseCard";
+import { ClinicalHero, DoseSpectrum, emesisCallout, heroSummary } from "./components/ClinicalHero";
+import { ErBayMap, MAP_H, MAP_PAD, MAP_W, pinLabel, routePath } from "./components/ErBayMap";
 import { frameSummary } from "./components/Inspector";
-import { summarizeTool } from "./components/ToolFeed";
-import { METER_X0, METER_X1, ToxinMeter } from "./components/ToxinMeter";
-import { TriageChart } from "./components/TriageChart";
-import { LED_SEGMENTS, ledLevel } from "./components/VoiceLine";
+import { PatientCard } from "./components/PatientCard";
+import { PetPortrait } from "./components/PetPortrait";
+import { SmsHandoff } from "./components/SmsHandoff";
+import { Transcript } from "./components/Transcript";
+import { LED_SEGMENTS, VoiceLine, capsuleBars, ledLevel } from "./components/VoiceLine";
 import { CUES, DEMO_CUT_IN, DEMO_PIN } from "./lib/demo";
-import { formatDiffValue, latestDiff, parseRevisionDiff } from "./lib/diff";
+import { formatDiffValue, latestDiff, parseRevisionDiff, rankDiffRows } from "./lib/diff";
 import { DTMF_FREQUENCIES, KEYPAD_LAYOUT, dtmfPair } from "./lib/dtmf";
 import { callTimer, consoleProtocols, ingestionClock, kgToLb, langLabel, lbToKg, wsBase } from "./lib/format";
 import {
-  DEFAULT_BANDS, TIER_TONE, bandAt, clinicLabel, clinicMeta, projectBands, projectClinic, scaleMaxFor, ticksFor, valueToX,
+  DEFAULT_BANDS, TIER_LABEL, TIER_PRIORITY, TIER_TONE, bandAt, clinicLabel, clinicMeta, projectBands, projectClinic, scaleMaxFor,
+  sentenceCase, spectrumGradient, spectrumStops, tierHeadline, ticksFor, valueToX,
 } from "./lib/meter";
 import { normalizeSnapshot, parseConsoleMessage } from "./lib/snapshot";
 import { DEFAULT_OS_VOICE_MUTED, SIM_CHARS_PER_SECOND, SimSpeaker, spokenPrefix, spokenRatio } from "./lib/speech";
-import type { Assessment, CaseData, Clinic, Revision, ToolEntry } from "./lib/types";
+import { EMPTY_PIN } from "./lib/snapshot";
+import type { Assessment, CaseData, Clinic, Handoff, Pet, Revision, ToolEntry, TranscriptEntry } from "./lib/types";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const css = readFileSync(join(here, "styles.css"), "utf8");
+const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
 const CLINICS: Clinic[] = [
   { id: "cascade", name: "Cascade 24h Vet ER", address: "1420 Alder Way N", phone: "", distance_mi: 3.1, wait_min: 8, oxygen: true, dialysis: false, map_x: 0.68, map_y: 0.3, bay_prefix: "CAS", recommended: true },
@@ -51,6 +57,30 @@ const CASE: CaseData = {
   erClinicName: "Cascade 24h Vet ER", erClinicAddress: "1420 Alder Way N", erBayCode: "CAS-R1", erBayPriority: "P1",
   status: "HANDOFF", language: "en-US", verified: true,
 };
+
+const PET: Pet = {
+  name: "Biscuit", species: "dog", breed: "Golden Retriever", sex: "male", weightLb: 22, weightKg: 9.98, age: "11 months",
+  owner: "Maya Chen", allergies: "Sulfa drugs", chronic: null, clinic: "Northgate Family Vet",
+};
+
+const HANDOFF: Handoff = {
+  reason: "tremors", caseId: "PAW-4091", revision: 2, vetLine: "simulated on-call DVM", whisper: "Pawline E R briefing. Case PAW 4091.",
+  handoffData: {}, connectAction: "/twiml/handoff", status: "bridging", at: 0,
+};
+
+const TRANSCRIPT: TranscriptEntry[] = [
+  { id: 1, role: "agent", text: "Pawline pet emergency line.", lang: "en-US", at: 1 },
+  { id: 2, role: "caller", kind: "dtmf", text: "3104", lang: "en-US", at: 2 },
+  { id: 3, role: "caller", text: "Biscuit ate half a bar of 70% dark chocolate.", lang: "en-US", at: 3 },
+  {
+    id: 4, role: "agent", text: "Okay. Half a bar is about 171 milligrams of theobromine, which is mild.", lang: "en-US",
+    spoken: "Okay. Half a bar is", rolledBack: "about 171 milligrams of theobromine, which is mild.", interruptedAtMs: 2100, at: 4,
+  },
+  { id: 5, role: "caller", text: "Wait, he actually ate TWO bars and he's shaking!", lang: "en-US", at: 5 },
+];
+
+const IDLE_PROGRESS = { text: "", spokenChars: 0, ratio: 0, speaking: false };
+const noop = () => undefined;
 
 const REVISIONS: Revision[] = [
   { revision: 1, data: { ...CASE, revision: 1 }, diff: [], reason: "Initial triage", at: 1 },
@@ -193,41 +223,76 @@ describe("ToxinMeter projection", () => {
     expect(ticksFor(DEFAULT_BANDS, 90)).toEqual([0, 20, 40, 60, 90]);
   });
 
-  it("renders the needle, the Rev 1 marker and the dose-jump arrow", () => {
-    const html = renderToStaticMarkup(createElement(ToxinMeter, { assessment: assessment(), previousDose: 17.1, previousRevision: 1 }));
-    expect(html).toContain('data-testid="needle"');
-    expect(html).toContain('data-testid="rev-prev"');
-    expect(html).toContain('data-testid="dose-jump"');
-    expect(html).toContain("REV 1 · 17.1");
-    expect(html).toContain("REV 2 · 68.5");
-    expect(html).toContain("+51.4 mg/kg");
-    expect(html).toContain("22.0 lb ↔ 9.98 kg");
-    expect(html).toContain("T+00:16");
-    expect(html).toContain("Contraindicated");
+  it("spectrum renders the bead, the Rev 1 ghost and the Rev 1 → Rev 2 delta", () => {
+    const out = html(createElement(DoseSpectrum, { assessment: assessment(), previousDose: 17.1, previousRevision: 1 }));
+    expect(out).toContain('data-testid="needle"');
+    expect(out).toContain('data-testid="rev-prev"');
+    expect(out).toContain('data-testid="dose-jump"');
+    expect(out).toMatch(/Rev 1 \(17\.1\).*→.*Rev 2 \(68\.5\)/);
+    expect(out).toContain("+51.4");
+    for (const t of ["Safe", "Mild GI", "Cardiac", "Seizure / critical"]) expect(out).toContain(t);
+    expect(out).toContain("90 mg/kg");
   });
 
-  it("places the needle at the projected x coordinate", () => {
-    const html = renderToStaticMarkup(createElement(ToxinMeter, { assessment: assessment() }));
-    const x = valueToX(68.5, 90, METER_X0, METER_X1);
-    expect(html).toContain(`x1="${x}"`);
-    expect(html).not.toContain("dose-jump");
+  it("places the bead at the projected percentage and draws a continuous gradient", () => {
+    const out = html(createElement(DoseSpectrum, { assessment: assessment() }));
+    expect(out).toContain(`left:${valueToX(68.5, 90, 0, 100)}%`);
+    expect(out).toContain("linear-gradient(90deg");
+    expect(out).not.toContain("dose-jump");
   });
 
-  it("idle meter shows reference bands with no needle", () => {
-    const html = renderToStaticMarkup(createElement(ToxinMeter, { assessment: null }));
-    expect(html).toContain("SEIZURE / CRITICAL");
-    expect(html).not.toContain('data-testid="needle"');
-    expect(html).toContain("awaiting calculate_toxin_risk");
+  it("spectrum colour stops run sage → amber → coral → crimson at band midpoints", () => {
+    const stops = spectrumStops(DEFAULT_BANDS, 90);
+    expect(stops.map((x) => x.color)).toEqual(["#2E9E6B", "#2E9E6B", "#E59A24", "#E05A3F", "#C0312B", "#C0312B"]);
+    expect(stops.map((x) => x.at)).toEqual([0, 11.1, 33.3, 55.6, 83.3, 100]);
+    expect(spectrumGradient(DEFAULT_BANDS, 90)).toBe("linear-gradient(90deg, #2E9E6B 0%, #2E9E6B 11.1%, #E59A24 33.3%, #E05A3F 55.6%, #C0312B 83.3%, #C0312B 100%)");
   });
 
-  it("dose-independent toxins (lily in a cat) show ANY exposure instead of a needle", () => {
+  it("idle hero shows reference bands with no bead and a calm headline", () => {
+    const out = html(createElement(ClinicalHero, { assessment: null, caseData: null, pet: null }));
+    expect(out).toContain("Ready for the next caller");
+    expect(out).toContain("No active case · Line idle");
+    expect(out).toContain("Seizure / critical");
+    expect(out).not.toContain('data-testid="needle"');
+  });
+
+  it("Rev 2 hero reads like a clinical summary", () => {
+    const out = html(createElement(ClinicalHero, { assessment: assessment(), caseData: CASE, pet: PET, previousDose: 17.1, previousRevision: 1 }));
+    expect(out).toContain("Biscuit needs the ER now");
+    expect(out).toContain("Critical ER priority · Case PAW-4091 · Rev 2");
+    expect(out).toContain(">68.5<");
+    expect(out).toContain("Emesis contraindicated");
+    expect(heroSummary(assessment(), CASE)).toEqual([
+      "2 bars of 70% dark chocolate (684 mg theobromine)",
+      "Ingested ~16 min ago",
+      "Bay CAS-R1 held at Cascade 24h Vet ER",
+    ]);
+  });
+
+  it("emesis callout distinguishes contraindicated from vet-directed", () => {
+    expect(emesisCallout(assessment())).toEqual({ text: "Emesis contraindicated", crit: true });
+    const ok = assessment({ emesis: { homeInduction: false, instruction: "", vetMayConsider: true, contraindications: [], windowMinutes: 120, windowRemainingMin: 90 } });
+    expect(emesisCallout(ok)).toEqual({ text: "Emesis vet-directed only · 90 min window", crit: false });
+    expect(emesisCallout(null)).toBeNull();
+  });
+
+  it("dose-independent toxins (lily in a cat) show Any exposure instead of a bead", () => {
     const lily = assessment({
-      toxin: "lilies", anyExposure: true, band: "EMERGENCY · KIDNEY INJURY", species: "cat",
+      toxin: "lilies", toxinName: "lily", anyExposure: true, band: "EMERGENCY · KIDNEY INJURY", species: "cat",
       bands: [{ label: "EMERGENCY · KIDNEY INJURY", start: 0, tier: "CRITICAL_ER" }],
     });
-    const html = renderToStaticMarkup(createElement(ToxinMeter, { assessment: lily }));
-    expect(html).toContain("ANY");
-    expect(html).not.toContain('data-testid="needle"');
+    const out = html(createElement(ClinicalHero, { assessment: lily, caseData: null, pet: null }));
+    expect(out).toContain(">Any<");
+    expect(out).toContain("Any exposure is Emergency · kidney injury");
+    expect(out).not.toContain('data-testid="needle"');
+  });
+
+  it("sentence-cases band labels but keeps clinical acronyms", () => {
+    expect(sentenceCase("SEIZURE / CRITICAL")).toBe("Seizure / critical");
+    expect(sentenceCase("MILD GI")).toBe("Mild GI");
+    expect(TIER_LABEL.CRITICAL_ER).toBe("Critical ER");
+    expect(TIER_PRIORITY.CRITICAL_ER).toBe("Critical ER priority");
+    expect(tierHeadline("SAFE_MONITOR", null)).toBe("This pet can be watched at home");
   });
 
   it("tier tones map to the clinical palette roles", () => {
@@ -243,13 +308,22 @@ describe("ER clinic strips", () => {
     expect(clinicLabel({ name: "Harborview Animal Urgent Care" })).not.toMatch(/…|\.\.\./);
   });
 
-  it("renders all three full clinic names with distance, wait and capability", () => {
-    const html = renderToStaticMarkup(createElement(ErBayMap, { clinics: CLINICS, caseData: CASE }));
-    for (const c of CLINICS) expect(html).toContain(c.name);
-    expect(html.match(/data-testid="clinic"/g)).toHaveLength(3);
-    expect(html).toContain("3.1 mi · 8 min wait · O₂");
-    expect(html).toContain("8.2 mi · 22 min wait · O₂ · Dialysis");
-    expect(html).toContain("BAY CAS-R1 HELD · P1");
+  it("renders all three full clinic names with distance, wait, capability and the held bay", () => {
+    const out = html(createElement(ErBayMap, { clinics: CLINICS, caseData: CASE }));
+    for (const c of CLINICS) expect(out).toContain(c.name);
+    expect(out.match(/data-testid="clinic"/g)).toHaveLength(3);
+    expect(out.match(/data-testid="pin"/g)).toHaveLength(3);
+    expect(out).toContain("8 min wait");
+    expect(out).toContain(">Dialysis<");
+    expect(out).toContain("Bay CAS-R1 · Priority 1");
+    expect(out).toContain('data-testid="route"');
+    expect(out).toContain("Lake Union");
+    expect(out).toContain("Nearest 24h emergency clinics");
+  });
+
+  it("pin labels and route geometry", () => {
+    expect(CLINICS.map(pinLabel)).toEqual(["Cascade", "Harborview", "Metro"]);
+    expect(routePath({ x: 0, y: 0 }, { x: 100, y: 0 })).toBe("M 0 0 Q 50 22 100 0");
   });
 
   it("clinic-name CSS wraps instead of clipping", () => {
@@ -260,11 +334,11 @@ describe("ER clinic strips", () => {
 
   it("map pins stay inside the frame", () => {
     for (const c of [...CLINICS, { map_x: -1, map_y: 2 }]) {
-      const p = projectClinic(c, MAP_W, MAP_H);
-      expect(p.x).toBeGreaterThanOrEqual(0);
-      expect(p.x).toBeLessThanOrEqual(MAP_W);
-      expect(p.y).toBeGreaterThanOrEqual(0);
-      expect(p.y).toBeLessThanOrEqual(MAP_H);
+      const p = projectClinic(c, MAP_W, MAP_H, MAP_PAD);
+      expect(p.x).toBeGreaterThanOrEqual(MAP_PAD);
+      expect(p.x).toBeLessThanOrEqual(MAP_W - MAP_PAD);
+      expect(p.y).toBeGreaterThanOrEqual(MAP_PAD);
+      expect(p.y).toBeLessThanOrEqual(MAP_H - MAP_PAD);
     }
     expect(clinicMeta(CLINICS[1])).toBe("5.4 mi · 15 min wait · O₂");
   });
@@ -336,15 +410,21 @@ describe("revision diff", () => {
     expect(latestDiff(REVISIONS)).toMatchObject({ from: 1, to: 2 });
   });
 
-  it("triage chart renders the case header and diff table", () => {
-    const html = renderToStaticMarkup(
-      createElement(TriageChart, { caseData: CASE, pet: null, assessment: assessment(), revisions: REVISIONS }),
-    );
-    expect(html).toContain("PAW-4091 R2");
-    expect(html).toContain("REV 1 → REV 2");
-    expect(html).toContain("17.1 mg/kg");
-    expect(html).toContain("SAFE_MONITOR");
-    expect(html).toContain("allergy: Sulfa drugs");
+  it("labels diff fields in plain English and ranks the loudest first", () => {
+    const rows = rankDiffRows(parseRevisionDiff([...REVISIONS[1].diff, { field: "symptoms", before: "none reported", after: "tremors" }]));
+    expect(rows.map((r) => r.label)).toEqual(["Dose", "Priority", "Signs", "Triage level", "ER bay"]);
+    expect(rows[3]).toMatchObject({ before: "Safe to monitor", after: "Critical ER" });
+    expect(rows[2]).toMatchObject({ before: "None", after: "tremors" });
+  });
+
+  it("case card shows facts and what changed in Rev 2", () => {
+    const out = html(createElement(CaseCard, { caseData: CASE, pet: null, assessment: assessment(), revisions: REVISIONS }));
+    expect(out).toContain("Case PAW-4091");
+    expect(out).toContain("What changed in Rev 2");
+    expect(out).toContain("17.1 mg/kg");
+    expect(out).toContain("68.5 mg/kg");
+    expect(out).toContain("allergy: Sulfa drugs");
+    expect(out).toContain("Also updated: er bay");
   });
 });
 
@@ -374,13 +454,18 @@ describe("console helpers", () => {
     expect(consoleProtocols(null)).toEqual(["pawline.console"]);
   });
 
-  it("LED bar is dark when idle and bounded when active", () => {
+  it("voice level is dark when idle and bounded when active", () => {
     expect(ledLevel(false, 10)).toBe(0);
     for (let t = 0; t < 50; t++) {
       const v = ledLevel(true, t);
       expect(v).toBeGreaterThanOrEqual(3);
       expect(v).toBeLessThanOrEqual(LED_SEGMENTS);
+      for (const h of capsuleBars(true, t)) {
+        expect(h).toBeGreaterThan(0);
+        expect(h).toBeLessThanOrEqual(1);
+      }
     }
+    expect(new Set(capsuleBars(false, 3))).toEqual(new Set([0.12]));
   });
 
   it("tool feed summaries show dose and tier", () => {
@@ -396,16 +481,93 @@ describe("console helpers", () => {
     expect(frameSummary({ dir: "in", at: 0, data: { type: "interrupt", durationUntilInterruptMs: 9300, utteranceUntilInterrupt: "abc" } })).toBe('@9300ms "abc"');
   });
 
-  it("care cards show SMS preview and the whisper briefing", () => {
-    const html = renderToStaticMarkup(
-      createElement(CareCards, {
+  it("SMS & vet handoff tab shows the phone preview and the whisper briefing", () => {
+    const out = html(
+      createElement(SmsHandoff, {
         sms: [{ caseId: "PAW-4091", revision: 2, to: null, status: "preview", sid: null, body: "PAWLINE PAW-4091 Rev 2", at: 0 }],
-        handoff: { reason: "x", caseId: "PAW-4091", revision: 2, vetLine: "simulated on-call DVM", whisper: "Pawline E R briefing.", handoffData: {}, connectAction: "/twiml/handoff", status: "bridging", at: 0 },
+        handoff: HANDOFF,
       }),
     );
-    expect(html).toContain("PREVIEW");
-    expect(html).toContain("Pawline E R briefing.");
-    expect(html).toContain("WHISPER");
+    expect(out).toContain("Owner SMS care card");
+    expect(out).toContain("PAWLINE PAW-4091 Rev 2");
+    expect(out).toContain("Preview · Twilio SMS not configured");
+    expect(out).toContain("On-call ER vet briefing");
+    expect(out).toContain("&lt;Connect action=&quot;/twiml/handoff&quot;&gt;");
+    expect(out).toContain("&lt;Dial&gt;&lt;Number url=&quot;/twiml/whisper&quot;&gt;");
+    expect(out).toContain("Pawline E R briefing.");
+    expect(out).toContain("Bridging now");
+  });
+
+  it("transcript strikes through rolled-back speech and tags languages", () => {
+    const out = html(createElement(Transcript, { entries: TRANSCRIPT, progress: IDLE_PROGRESS, language: "en-US", canSend: true, onSend: noop }));
+    expect(out).toContain('<del class="rolled"');
+    expect(out).toContain("about 171 milligrams");
+    expect(out).toContain("Cut in at 2.1s");
+    expect(out).toContain("EN-US");
+    expect(out).toContain("Caller · keypad");
+  });
+
+  it("latest exchange surfaces the barge-in line and the rolled-back count", () => {
+    const { caller, cut } = latestExchange(TRANSCRIPT);
+    expect(caller?.id).toBe(5);
+    expect(cut?.id).toBe(4);
+    const out = html(createElement(LatestExchange, { entries: TRANSCRIPT, onOpen: noop }));
+    expect(out).toContain("he actually ate TWO bars");
+    expect(out).toContain(`>${TRANSCRIPT[3].rolledBack!.length}<`);
+    expect(out).toContain("View full transcript →");
+  });
+
+  it("audit log lists every tool with latency", () => {
+    const tools: ToolEntry[] = [
+      { id: 1, name: "lookup_pet_record", args: { pin: "3104" }, result: { pet: { name: "Biscuit", species: "dog", weightKg: 9.98 } }, latencyMs: 0.21, ok: true, at: 0 },
+      { id: 2, name: "escalate_er_vet_handoff", args: {}, result: { connectAction: "/twiml/handoff" }, latencyMs: 0.05, ok: true, at: 0 },
+    ];
+    const out = html(createElement(AuditLog, { tools }));
+    expect(out).toContain("Audited tool calls");
+    expect(out).toContain("lookup_pet_record");
+    expect(out).toContain("Biscuit · dog · 9.98 kg");
+    expect(out).toContain("0.21 ms");
+    expect(out).toContain("2 logged");
+  });
+
+  it("patient card shows the portrait and natural sentence-case profile", () => {
+    const out = html(createElement(PatientCard, { pet: PET, caseData: null }));
+    expect(out).toContain('data-testid="portrait"');
+    expect(out).toContain("Biscuit");
+    expect(out).toContain("· Golden Retriever");
+    expect(out).toContain("11 mo");
+    expect(out).toContain("Allergy: Sulfa drugs");
+    const idle = html(createElement(PatientCard, { pet: null, caseData: null }));
+    expect(idle.match(/data-testid="portrait"/g)).toHaveLength(2);
+  });
+
+  it("portraits are multi-tone illustrations with unique gradient ids", () => {
+    const dog = html(createElement(PetPortrait, { species: "dog" }));
+    const cat = html(createElement(PetPortrait, { species: "cat" }));
+    for (const svg of [dog, cat]) {
+      expect(svg).toContain("<radialGradient");
+      expect((svg.match(/<path/g) ?? []).length).toBeGreaterThan(15);
+    }
+    expect(dog).toContain("Golden retriever");
+    expect(cat).toContain("Grey and white cat");
+  });
+
+  it("voice module: Answer Line when idle, Hang Up + Barge-In on a call, keypad collapses once verified", () => {
+    const base = {
+      via: "sim" as const, elapsed: 29, progress: IDLE_PROGRESS, micActive: false, tick: 0, pin: EMPTY_PIN, pinEcho: "",
+      language: "en-US", notice: null, onAnswer: noop, onHangup: noop, onTwilio: noop, onTalkStart: noop, onTalkEnd: noop, onBargeIn: noop, onKey: noop,
+    };
+    const idle = html(createElement(VoiceLine, { ...base, line: "idle" }));
+    expect(idle).toContain("Answer Line");
+    expect(idle).not.toContain("Barge-In");
+    expect(idle.match(/class="key"/g)).toHaveLength(12);
+    const live = html(createElement(VoiceLine, { ...base, line: "live", pin: { ...EMPTY_PIN, verified: true }, pinEcho: "••••" }));
+    expect(live).toContain("Hang Up");
+    expect(live).toContain("Barge-In");
+    expect(live).toContain("Hold to Talk");
+    expect(live).toContain("Verified");
+    expect(live).not.toContain('class="key"');
+    expect(live).toContain("00:29");
   });
 
   it("three cues end with the barge-in correction", () => {
@@ -416,32 +578,74 @@ describe("console helpers", () => {
 
 // ----------------------------------------------------------- CSS hygiene
 
-describe("CSS anti-slop hygiene", () => {
+describe("v2 craft checks", () => {
+  const rule = (sel: string) => css.match(new RegExp(`(^|\\n)${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{[^}]*\\}`))?.[0] ?? "";
+
+  it("has zero uppercase or wide-tracked section labels", () => {
+    expect(css).not.toMatch(/text-transform\s*:\s*uppercase/);
+    for (const m of css.matchAll(/letter-spacing\s*:\s*(-?[\d.]+)em/g)) expect(Number(m[1])).toBeLessThanOrEqual(0.08);
+    expect(rule(".section-head h2")).toContain("var(--serif)");
+    expect(rule(".section-head h2")).not.toContain("var(--mono)");
+  });
+
+  it("rendered headings are sentence case, never ALL CAPS", () => {
+    const pages = [
+      html(createElement(ClinicalHero, { assessment: assessment(), caseData: CASE, pet: PET })),
+      html(createElement(ErBayMap, { clinics: CLINICS, caseData: CASE })),
+      html(createElement(CaseCard, { caseData: CASE, pet: PET, assessment: assessment(), revisions: REVISIONS })),
+      html(createElement(SmsHandoff, { sms: [], handoff: HANDOFF })),
+      html(createElement(AuditLog, { tools: [] })),
+      html(createElement(Transcript, { entries: [], progress: IDLE_PROGRESS, language: "en-US", canSend: false, onSend: noop })),
+    ].join("");
+    const headings = [...pages.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+    expect(headings.length).toBeGreaterThanOrEqual(8);
+    for (const h of headings) {
+      const words = h.split(/\s+/).filter((w) => /^[A-Za-z]{4,}$/.test(w));
+      expect(words.every((w) => w !== w.toUpperCase())).toBe(true);
+    }
+  });
+
   it("has zero border-left severity stripes", () => {
     expect(css).not.toMatch(/border-left\s*:/);
     expect(css).not.toMatch(/border-inline-start\s*:/);
   });
 
-  it("has zero blurred drop shadows", () => {
-    const shadows = [...css.matchAll(/(?:box-shadow|text-shadow)\s*:\s*([^;]+);/g)].map((m) => m[1].trim());
-    for (const s of shadows) {
-      if (s === "none") continue;
-      const lengths = s.split(/\s+/).filter((p) => /^-?\d/.test(p));
-      expect(lengths.length <= 2 || /^0(px)?$/.test(lengths[2])).toBe(true);
+  it("has no purple or neon colours", () => {
+    const lower = css.toLowerCase();
+    expect(lower).not.toMatch(/#(?:7c3aed|8b5cf6|a855f7|6d28d9|9333ea|c084fc|00ffff|39ff14|ff00ff|0ff\b|f0f\b)/);
+    for (const m of lower.matchAll(/rgba?\(([^)]+)\)/g)) {
+      const [r, g, b] = m[1].split(",").map((v) => Number(v.trim()));
+      expect(r > 150 && b > 150 && g < 100).toBe(false);
     }
-    expect(css).not.toMatch(/drop-shadow\(|backdrop-filter|filter:\s*blur/);
   });
 
-  it("has no gradients and no purple or neon colours", () => {
-    expect(css).not.toMatch(/gradient\(/);
-    expect(css.toLowerCase()).not.toMatch(/#(?:7c3aed|8b5cf6|a855f7|6d28d9|9333ea|00ffff|39ff14)/);
+  it("uses soft layered elevation instead of glow", () => {
+    expect(css).toContain("0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.06)");
+    for (const m of css.matchAll(/box-shadow\s*:\s*([^;]+);/g)) {
+      expect(m[1]).not.toMatch(/0 0 \d{2,}px/);
+      expect(m[1]).not.toMatch(/rgba\(\s*(?:0|15|23)[^)]*,\s*0?\.[4-9]/);
+    }
+    expect(rule(".patient")).toMatch(/border-radius:\s*16px/);
+    expect(rule(".er-card")).toMatch(/border-radius:\s*18px/);
   });
 
-  it("defines the apothecary daylight palette", () => {
-    for (const hex of ["#f7f5f0", "#ffffff", "#ddd8cd", "#172026", "#0e6b5e", "#c5760e", "#c0312b", "#1d7f5a"]) {
+  it("defines the warm consumer-care palette and bundled fonts", () => {
+    for (const hex of ["#f4f2ec", "#ffffff", "#fafaf8", "#172026", "#0b5d51", "#2e9e6b", "#e59a24", "#e05a3f", "#c0312b", "#cfe4ee", "#d8ead3"]) {
       expect(css.toLowerCase()).toContain(hex);
     }
-    expect(css).toMatch(/"DM Sans"/);
-    expect(css).toMatch(/"JetBrains Mono"/);
+    expect(css).toMatch(/"Fraunces Variable"/);
+    expect(css).toMatch(/"Plus Jakarta Sans Variable"/);
+    expect(rule(".app")).toContain("330px");
+    expect(rule(".rail")).toContain("var(--linen)");
+  });
+
+  it("clinic names and the spectrum track never clip", () => {
+    expect(rule(".clinic-name")).not.toMatch(/text-overflow|nowrap/);
+    expect(rule(".track")).toMatch(/height:\s*14px/);
+    expect(css).not.toMatch(/\.clinic-name[^{]*\{[^}]*overflow:\s*hidden/);
+  });
+
+  it("OS speech stays muted by default", () => {
+    expect(DEFAULT_OS_VOICE_MUTED).toBe(true);
   });
 });

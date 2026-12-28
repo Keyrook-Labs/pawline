@@ -1,5 +1,8 @@
 """Capture 1280×800 console screenshots (idle + autoplayed Rev 2 / handoff) with headless Chrome.
 
+After the Rev 2 shot it also opens the Live Transcript, SMS & Vet Handoff and Audit Log tabs and
+probes each one; set TAB_SHOTS_DIR to keep those extra screenshots.
+
 Starts uvicorn on a free port with a throwaway SQLite DB, drives Chrome over the DevTools
 protocol, checks for horizontal overflow and clipped clinic names, then stops everything
 and deletes the temp files.
@@ -28,24 +31,35 @@ DOCS = ROOT / "docs"
 TMP = ROOT / ".tmp-capture"
 CHROME = os.environ.get("CHROME_BIN", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 ACTIVE_WAIT_S = float(os.environ.get("ACTIVE_WAIT_S", "30"))
+# Optional: also keep per-tab screenshots (transcript, SMS & vet handoff, audit log) for visual review.
+TAB_SHOTS_DIR = os.environ.get("TAB_SHOTS_DIR")
+TAB_IDS = ("transcript", "handoff", "audit")
 
 LAYOUT_PROBE = r"""
 (() => {
   const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
   const out = { scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight, vw, vh,
-                offscreen: [], clipped: [], errors: window.__errors || [] };
+                offscreen: [], clipped: [], overflowing: [], errors: window.__errors || [] };
   for (const el of document.querySelectorAll('.app *')) {
     if (el.closest('.drawer')) continue;
     const r = el.getBoundingClientRect();
-    const scrolled = el.closest('.t-list, .feed-list, .sms-body, .whisper');
+    const scrolled = el.closest('.t-list, .phone-thread, .whisper-body, .audit-card');
     if (r.width && (r.right > vw + 0.5 || (!scrolled && r.bottom > vh + 0.5))) out.offscreen.push(String(el.className || el.tagName));
   }
-  for (const el of document.querySelectorAll('.clinic-name, .card-head h2, .btn, .tier')) {
-    if (el.scrollWidth > el.clientWidth + 1) out.clipped.push(el.textContent);
+  const clipSel = '.clinic-name, .section-head h2, .btn, .status-pill, .soft-pill, .tab, .map-pin, .disclaimer, .hero-title, '
+    + '.capsule-text, .pin-status, .toggle, .crumbs, .case-title, .delta, .band-label, .clinic-wait, .tag';
+  for (const el of document.querySelectorAll(clipSel)) {
+    if (el.scrollWidth > el.clientWidth + 1) out.clipped.push(String(el.className) + ': ' + el.textContent);
   }
+  // Fixed-height planes must fit without hidden scrolling at 1280x800.
+  for (const el of document.querySelectorAll('.rail, .tab-panel')) {
+    if (el.scrollHeight > el.clientHeight + 1) out.overflowing.push(`${el.className} ${el.scrollHeight}>${el.clientHeight}`);
+  }
+  out.tab = document.querySelector('.tab-on')?.textContent;
   out.dose = document.querySelector('[data-testid="dose"]')?.textContent;
-  out.caseHeader = document.querySelector('.chart .card-sub')?.textContent;
-  out.handoff = !!document.querySelector('.handoff-on');
+  out.title = document.querySelector('.hero-title')?.textContent;
+  out.status = document.querySelector('.status-pill')?.textContent;
+  out.handoff = !!document.querySelector('.line-handoff, .handoff-on');
   out.rolled = document.querySelectorAll('del.rolled').length;
   out.osVoice = document.querySelector('.toggle')?.textContent;
   return out;
@@ -88,13 +102,23 @@ class CDP:
                 return msg.get("result", {})
 
 
-async def shoot(cdp: CDP, url: str, wait_s: float, path: Path) -> dict:
-    await cdp.call("Page.navigate", url=url)
-    await asyncio.sleep(wait_s)
+async def capture(cdp: CDP, path: Path) -> dict:
     probe = await cdp.call("Runtime.evaluate", expression=LAYOUT_PROBE, returnByValue=True)
     shot = await cdp.call("Page.captureScreenshot", format="png", captureBeyondViewport=False)
     path.write_bytes(base64.b64decode(shot["data"]))
     return probe["result"]["value"]
+
+
+async def shoot(cdp: CDP, url: str, wait_s: float, path: Path) -> dict:
+    await cdp.call("Page.navigate", url=url)
+    await asyncio.sleep(wait_s)
+    return await capture(cdp, path)
+
+
+async def open_tab(cdp: CDP, tab: str, path: Path) -> dict:
+    await cdp.call("Runtime.evaluate", expression=f"document.querySelector('[data-tab=\"{tab}\"]')?.click()")
+    await asyncio.sleep(0.8)
+    return await capture(cdp, path)
 
 
 async def drive(app_url: str, chrome_port: int) -> dict:
@@ -113,7 +137,8 @@ async def drive(app_url: str, chrome_port: int) -> dict:
         )
         idle = await shoot(cdp, app_url + "/", 3.0, TMP / "idle.png")
         active = await shoot(cdp, app_url + "/?demo=1", ACTIVE_WAIT_S, TMP / "active.png")
-        return {"browser": version.get("Browser"), "idle": idle, "active": active}
+        tabs = {tab: await open_tab(cdp, tab, TMP / f"tab-{tab}.png") for tab in TAB_IDS}
+        return {"browser": version.get("Browser"), "idle": idle, "active": active, **tabs}
 
 
 def main() -> int:
@@ -142,9 +167,15 @@ def main() -> int:
         report = asyncio.run(drive(f"http://127.0.0.1:{port}", chrome_port))
         shutil.copy(TMP / "idle.png", DOCS / "screenshot-idle.png")
         shutil.copy(TMP / "active.png", DOCS / "screenshot-console.png")
+        if TAB_SHOTS_DIR:
+            Path(TAB_SHOTS_DIR).mkdir(parents=True, exist_ok=True)
+            for tab in TAB_IDS:
+                shutil.copy(TMP / f"tab-{tab}.png", Path(TAB_SHOTS_DIR) / f"tab-{tab}.png")
         print(json.dumps(report, indent=2))
-        bad = [k for k in ("idle", "active") if report[k]["scrollWidth"] > 1280 or report[k]["offscreen"]
-               or report[k]["clipped"] or report[k]["errors"]]
+        bad = [k for k in ("idle", "active", *TAB_IDS) if report[k]["scrollWidth"] > 1280 or report[k]["offscreen"]
+               or report[k]["clipped"] or report[k]["overflowing"] or report[k]["errors"]]
+        if bad:
+            print(f"layout problems in: {', '.join(bad)}", file=sys.stderr)
         return 1 if bad else 0
     finally:
         if chrome:

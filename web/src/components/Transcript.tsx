@@ -15,7 +15,7 @@ interface Props {
 function AgentText({ e, progress, live }: { e: TranscriptEntry; progress: SpeakerProgress; live: boolean }) {
   if (e.rolledBack !== null && e.rolledBack !== undefined) {
     return (
-      <p className="t-text">
+      <p className="msg-text">
         {e.spoken}
         {e.rolledBack && (
           <>
@@ -31,13 +31,13 @@ function AgentText({ e, progress, live }: { e: TranscriptEntry; progress: Speake
   if (live && progress.speaking && progress.text === e.text) {
     const n = progress.spokenChars;
     return (
-      <p className="t-text">
+      <p className="msg-text">
         {e.text.slice(0, n)}
         <span className="unspoken">{e.text.slice(n)}</span>
       </p>
     );
   }
-  return <p className="t-text">{e.text}</p>;
+  return <p className="msg-text">{e.text}</p>;
 }
 
 export function Transcript({ entries, progress, language, canSend, onSend, inputRef }: Props) {
@@ -59,28 +59,28 @@ export function Transcript({ entries, progress, language, canSend, onSend, input
   };
 
   return (
-    <section className="card transcript" aria-label="Live bilingual transcript">
-      <header className="card-head">
-        <h2>Live Transcript</h2>
-        <span className="card-sub mono">EN ⇄ ES · {langLabel(language)}</span>
-      </header>
+    <section className="transcript" aria-label="Live bilingual transcript">
+      <div className="section-head">
+        <h2>Live transcript</h2>
+        <span className="section-sub">English ⇄ Spanish · now {langLabel(language)}</span>
+      </div>
       <ol className="t-list" ref={listRef}>
         {entries.length === 0 && (
-          <li className="empty">Answer the line. Caller speech, DTMF and agent TTS appear here; barge-in strikes through what the caller never heard.</li>
+          <li className="empty">Answer the line. Caller speech, keypad tones and Pawline's replies appear here. A barge-in strikes through what the caller never heard.</li>
         )}
         {entries.map((e) =>
           e.role === "system" ? (
-            <li key={e.id} className="t-sys mono">
+            <li key={e.id} className="t-sys">
               {e.text}
             </li>
           ) : (
-            <li key={e.id} className={`t t-${e.role}`}>
-              <div className="t-meta mono">
-                <span>{e.role === "agent" ? "PAWLINE" : e.kind === "dtmf" ? "CALLER · DTMF" : "CALLER"}</span>
-                <span>{langLabel(e.lang)}</span>
-                {e.interruptedAtMs != null && <span className="cut">CUT IN @ {(e.interruptedAtMs / 1000).toFixed(1)}s</span>}
+            <li key={e.id} className={`msg msg-${e.role}${e.kind === "dtmf" ? " msg-dtmf" : ""}`}>
+              <div className="msg-meta">
+                <span className="msg-who">{e.role === "agent" ? "Pawline" : e.kind === "dtmf" ? "Caller · keypad" : "Caller"}</span>
+                <span className="lang-tag">{langLabel(e.lang)}</span>
+                {e.interruptedAtMs != null && <span className="cut">Cut in at {(e.interruptedAtMs / 1000).toFixed(1)}s</span>}
               </div>
-              {e.role === "agent" ? <AgentText e={e} progress={progress} live={e.id === lastAgentId} /> : <p className="t-text">{e.text}</p>}
+              {e.role === "agent" ? <AgentText e={e} progress={progress} live={e.id === lastAgentId} /> : <p className="msg-text">{e.text}</p>}
             </li>
           ),
         )}
@@ -90,12 +90,12 @@ export function Transcript({ entries, progress, language, canSend, onSend, input
           ref={inputRef}
           value={draft}
           onChange={(ev) => setDraft(ev.target.value)}
-          placeholder={canSend ? "Speak as the caller (typed)…" : "Answer the line to talk"}
+          placeholder={canSend ? "Type what the caller says…" : "Answer the line to talk"}
           disabled={!canSend}
           aria-label="Caller utterance"
           maxLength={400}
         />
-        <button type="submit" className="btn btn-quiet" disabled={!canSend || !draft.trim()}>
+        <button type="submit" className="btn btn-send" disabled={!canSend || !draft.trim()}>
           Send
         </button>
       </form>

@@ -66,11 +66,63 @@ export const TIER_TONE: Record<Tier, "safe" | "caution" | "urgent" | "critical">
 };
 
 export const TIER_LABEL: Record<Tier, string> = {
-  SAFE_MONITOR: "SAFE · MONITOR",
-  VET_CALLBACK: "VET CALLBACK",
-  URGENT_ER: "URGENT · ER",
-  CRITICAL_ER: "CRITICAL · ER",
+  SAFE_MONITOR: "Safe to monitor",
+  VET_CALLBACK: "Vet callback",
+  URGENT_ER: "Urgent ER",
+  CRITICAL_ER: "Critical ER",
 };
+
+/** Status-pill wording, e.g. "Critical ER priority". */
+export const TIER_PRIORITY: Record<Tier, string> = {
+  SAFE_MONITOR: "Home monitoring",
+  VET_CALLBACK: "Vet callback priority",
+  URGENT_ER: "Urgent ER priority",
+  CRITICAL_ER: "Critical ER priority",
+};
+
+/** Plain-English hero headline for a tier. */
+export function tierHeadline(tier: Tier, name: string | null | undefined): string {
+  const who = name?.trim() || "This pet";
+  switch (tier) {
+    case "SAFE_MONITOR":
+      return `${who} can be watched at home`;
+    case "VET_CALLBACK":
+      return `${who} should see a vet today`;
+    case "URGENT_ER":
+      return `${who} should head to the ER`;
+    default:
+      return `${who} needs the ER now`;
+  }
+}
+
+const KEEP_UPPER = new Set(["GI", "ER", "DVM", "AKI", "CNS", "GI)", "ER)"]);
+
+/** "SEIZURE / CRITICAL" → "Seizure / critical"; keeps clinical acronyms such as GI and ER. */
+export function sentenceCase(label: string): string {
+  const words = label.trim().split(/(\s+)/);
+  const out = words.map((w) => (KEEP_UPPER.has(w.toUpperCase()) ? w.toUpperCase() : w.toLowerCase())).join("");
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+export const TONE_COLOR: Record<"safe" | "caution" | "urgent" | "critical", string> = {
+  safe: "#2E9E6B",
+  caution: "#E59A24",
+  urgent: "#E05A3F",
+  critical: "#C0312B",
+};
+
+/** Continuous spectrum: one colour stop per band, placed at the band's midpoint (percent of track). */
+export function spectrumStops(bands: Band[], max: number): { color: string; at: number }[] {
+  const projected = projectBands(bands, max, 0, 100);
+  if (projected.length === 0) return [];
+  const stops = projected.map((b) => ({ color: TONE_COLOR[TIER_TONE[b.tier]], at: Math.round((b.x + b.width / 2) * 10) / 10 }));
+  return [{ color: stops[0].color, at: 0 }, ...stops, { color: stops[stops.length - 1].color, at: 100 }];
+}
+
+export function spectrumGradient(bands: Band[], max: number): string {
+  const stops = spectrumStops(bands, max);
+  return `linear-gradient(90deg, ${stops.map((s) => `${s.color} ${s.at}%`).join(", ")})`;
+}
 
 /** Clinic names are always rendered in full; wrapping is allowed, truncation is not. */
 export function clinicLabel(c: Pick<Clinic, "name">): string {

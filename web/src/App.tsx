@@ -1,21 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CareCards } from "./components/CareCards";
+import { AuditLog } from "./components/AuditLog";
+import { CaseCard, LatestExchange } from "./components/CaseCard";
+import { ClinicalHero } from "./components/ClinicalHero";
 import { ErBayMap } from "./components/ErBayMap";
 import { Inspector } from "./components/Inspector";
-import { ToolFeed } from "./components/ToolFeed";
-import { ToxinMeter } from "./components/ToxinMeter";
+import { PatientCard } from "./components/PatientCard";
+import { SmsHandoff } from "./components/SmsHandoff";
 import { Transcript } from "./components/Transcript";
-import { TriageChart } from "./components/TriageChart";
-import { VoiceLine, type LineState } from "./components/VoiceLine";
-import { DEMO_CUT_IN, DEMO_PIN, DEMO_REPORT, sleep } from "./lib/demo";
+import { CheckIcon, VoiceLine, type LineState } from "./components/VoiceLine";
+import { CUES, DEMO_CUT_IN, DEMO_PIN, DEMO_REPORT, sleep } from "./lib/demo";
 import { playDtmf } from "./lib/dtmf";
-import { langLabel, randomSessionId, wsBase } from "./lib/format";
-import { TIER_LABEL, TIER_TONE } from "./lib/meter";
+import { randomSessionId, wsBase } from "./lib/format";
 import { SimRelay, openConsoleFeed } from "./lib/relay";
 import { DEFAULT_OS_VOICE_MUTED, SimSpeaker } from "./lib/speech";
 import { EMPTY_PIN } from "./lib/snapshot";
 import { startTwilioCall, type TwilioCallHandle } from "./lib/twilio";
 import type { Clinic, Snapshot } from "./lib/types";
+
+export type TabId = "care" | "transcript" | "handoff" | "audit";
+
+export const TABS: { id: TabId; label: string }[] = [
+  { id: "care", label: "Care & ER Map" },
+  { id: "transcript", label: "Live Transcript" },
+  { id: "handoff", label: "SMS & Vet Handoff" },
+  { id: "audit", label: "Audit Log" },
+];
+
+function initialTab(): TabId {
+  const t = new URLSearchParams(window.location.search).get("tab");
+  return TABS.some((x) => x.id === t) ? (t as TabId) : "care";
+}
 
 type Recognition = {
   lang: string;
@@ -42,6 +56,7 @@ export default function App() {
   const [health, setHealth] = useState<Record<string, unknown> | null>(null);
   const [clinics, setClinics] = useState<Clinic[]>([]);
   const [cueStep, setCueStep] = useState(0);
+  const [tab, setTab] = useState<TabId>(initialTab);
 
   const speaker = useRef(new SimSpeaker({ muted: DEFAULT_OS_VOICE_MUTED }));
   const relay = useRef<SimRelay | null>(null);
@@ -210,14 +225,20 @@ export default function App() {
     [pressKey, sendCaller],
   );
 
+  /** The caller text box lives on the transcript tab: switch there, then focus it. */
+  const focusCallerInput = useCallback(() => {
+    setTab("transcript");
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  }, []);
+
   const bargeIn = useCallback(() => {
     if (!cutInSent.current && cueStep >= 2) {
       void runCue(3);
       return;
     }
     cutIn();
-    inputRef.current?.focus();
-  }, [cueStep, cutIn, runCue]);
+    focusCallerInput();
+  }, [cueStep, cutIn, focusCallerInput, runCue]);
 
   const talkStart = useCallback(() => {
     cutIn();
@@ -225,7 +246,7 @@ export default function App() {
     const Ctor = W.SpeechRecognition ?? W.webkitSpeechRecognition;
     if (!Ctor) {
       setNotice("Speech recognition is unavailable in this browser: type the caller's words in the transcript box.");
-      inputRef.current?.focus();
+      focusCallerInput();
       return;
     }
     const r = new Ctor();
@@ -240,7 +261,7 @@ export default function App() {
     recog.current = r;
     r.start();
     setMicActive(true);
-  }, [cutIn, sendCaller]);
+  }, [cutIn, focusCallerInput, sendCaller]);
 
   const talkEnd = useCallback(() => {
     recog.current?.stop();
@@ -300,86 +321,144 @@ export default function App() {
   const shownClinics = snap?.clinics?.length ? snap.clinics : clinics;
   const language = snap?.language ?? "en-US";
 
+  const tools = snap?.tools ?? [];
+  const live = line === "live";
+
+  const tabBadge = (id: TabId): string | null => {
+    if (id === "audit") return String(tools.length);
+    return null;
+  };
+  const tabDot = (id: TabId): boolean => (id === "handoff" ? !!snap?.handoff : false) && tab !== id;
+
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <svg viewBox="0 0 24 24" className="mark" aria-hidden>
-            <rect x="0.5" y="0.5" width="23" height="23" rx="5" />
-            <path d="M12 6v12M6 12h12" />
-          </svg>
-          <div>
-            <div className="wordmark">PAWLINE</div>
-            <div className="tagline">Pet poison &amp; after-hours ER triage line</div>
+      <aside className="rail" aria-label="Caller line">
+        <header className="brand">
+          <span className="emblem" aria-hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16">
+              <path d="M12 6v12M6 12h12" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />
+            </svg>
+          </span>
+          <div className="brand-text">
+            <span className="wordmark">Pawline</span>
+            <span className="tagline">Pet poison line</span>
           </div>
-        </div>
-        <div className="top-status">
-          {c ? (
-            <span className={`tier tier-${TIER_TONE[c.tier]}`}>
-              {c.caseId} · REV {c.revision} · {TIER_LABEL[c.tier]}
+          <button className={`toggle${muted ? "" : " toggle-on"}`} onClick={toggleVoice} aria-pressed={!muted} title="Robotic OS speech synthesis (real calls use Twilio Neural2 voices)">
+            <span className="switch" aria-hidden>
+              <i />
             </span>
-          ) : (
-            <span className="chip">No active case</span>
-          )}
-          <span className="chip mono">{langLabel(language)}</span>
-          <span className="chip mono">LLM {String(health?.llm ?? snap?.llm ?? "mock")}</span>
-          <span className="disclaimer">Educational triage aid · a licensed DVM makes the clinical call</span>
-        </div>
-        <div className="top-actions">
-          <button className={`toggle${muted ? "" : " toggle-on"}`} onClick={toggleVoice} aria-pressed={!muted}>
             OS Voice: {muted ? "Off" : "On"}
           </button>
-          <button className="btn btn-quiet" onClick={() => setDrawer((d) => !d)} aria-expanded={drawer}>
-            Protocol
-          </button>
-        </div>
-      </header>
+        </header>
 
-      <main className="grid">
-        <div className="col-left">
-          <VoiceLine
-            line={line}
-            via={via}
-            elapsed={elapsed}
-            progress={progress}
-            micActive={micActive}
-            tick={tick}
-            pin={pin}
-            pinEcho={pinEcho}
-            pet={snap?.pet ?? null}
-            notice={notice}
-            cueStep={cueStep}
-            onAnswer={answer}
-            onHangup={hangup}
-            onTwilio={viaTwilio}
-            onTalkStart={talkStart}
-            onTalkEnd={talkEnd}
-            onBargeIn={bargeIn}
-            onKey={pressKey}
-            onCue={runCue}
-          />
-          <ToolFeed tools={snap?.tools ?? []} />
-        </div>
-        <div className="col-right">
-          <div className="row-top">
-            <ToxinMeter
-              assessment={snap?.assessment ?? null}
-              previousDose={prev?.doseMgKg ?? null}
-              previousRevision={prev?.revision ?? null}
-            />
-            <ErBayMap clinics={shownClinics} caseData={c} />
+        <PatientCard pet={snap?.pet ?? null} caseData={c} />
+
+        <VoiceLine
+          line={line}
+          via={via}
+          elapsed={elapsed}
+          progress={progress}
+          micActive={micActive}
+          tick={tick}
+          pin={pin}
+          pinEcho={pinEcho}
+          language={language}
+          notice={notice}
+          onAnswer={answer}
+          onHangup={hangup}
+          onTwilio={viaTwilio}
+          onTalkStart={talkStart}
+          onTalkEnd={talkEnd}
+          onBargeIn={bargeIn}
+          onKey={pressKey}
+        />
+
+        <nav className="cues" aria-label="Demo walkthrough">
+          <span className="cues-title">Demo walkthrough</span>
+          <ol>
+            {CUES.map((cue) => (
+              <li key={cue.step}>
+                <button className={`cue${cueStep >= cue.step ? " cue-done" : ""}`} disabled={!live} onClick={() => runCue(cue.step)} title={cue.detail}>
+                  <span className="cue-n">{cueStep >= cue.step ? <CheckIcon /> : cue.step}</span>
+                  <span className="cue-label">{cue.label}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </nav>
+      </aside>
+
+      <main className="main">
+        <header className="topnav">
+          <div className="crumbs">
+            <span className="crumb-root">Triage console</span>
+            <span className="crumb-sep" aria-hidden>
+              /
+            </span>
+            <span className="crumb-now">{c ? `Case ${c.caseId}` : "Waiting for a call"}</span>
+            <span className="meta-pill">LLM {String(health?.llm ?? snap?.llm ?? "mock")}</span>
           </div>
-          <div className="row-bottom">
-            <TriageChart caseData={c} pet={snap?.pet ?? null} assessment={snap?.assessment ?? null} revisions={snap?.revisions ?? []} />
-            <CareCards sms={snap?.sms ?? []} handoff={snap?.handoff ?? null} />
-            <Transcript
-              entries={snap?.transcript ?? []}
-              progress={progress}
-              language={language}
-              canSend={line === "live" && via === "sim"}
-              onSend={sendCaller}
-              inputRef={inputRef}
-            />
+          <span className="disclaimer">Triage aid only. A licensed vet makes the clinical call.</span>
+          <div className="top-actions">
+            <button className="btn btn-soft" onClick={() => setDrawer((d) => !d)} aria-expanded={drawer}>
+              Protocol Inspector
+            </button>
+            <button className="btn btn-soft" onClick={reset} disabled={!snap}>
+              Reset
+            </button>
+          </div>
+        </header>
+
+        <div className="workspace">
+          <ClinicalHero
+            assessment={snap?.assessment ?? null}
+            caseData={c}
+            pet={snap?.pet ?? null}
+            previousDose={prev?.doseMgKg ?? null}
+            previousRevision={prev?.revision ?? null}
+          />
+
+          <div className="tabs" role="tablist" aria-label="Case views">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                role="tab"
+                id={`tab-${t.id}`}
+                data-tab={t.id}
+                aria-selected={tab === t.id}
+                aria-controls={`panel-${t.id}`}
+                className={`tab${tab === t.id ? " tab-on" : ""}`}
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+                {tabBadge(t.id) !== null && <span className="tab-count num">({tabBadge(t.id)})</span>}
+                {tabDot(t.id) && <span className="tab-dot" aria-label="new" />}
+              </button>
+            ))}
+          </div>
+
+          <div className={`tab-panel panel-${tab}`} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+            {tab === "care" && (
+              <div className="care-grid">
+                <ErBayMap clinics={shownClinics} caseData={c} />
+                <div className="care-side">
+                  <CaseCard caseData={c} pet={snap?.pet ?? null} assessment={snap?.assessment ?? null} revisions={snap?.revisions ?? []} />
+                  <LatestExchange entries={snap?.transcript ?? []} onOpen={() => setTab("transcript")} />
+                </div>
+              </div>
+            )}
+            {tab === "transcript" && (
+              <Transcript
+                entries={snap?.transcript ?? []}
+                progress={progress}
+                language={language}
+                canSend={line === "live" && via === "sim"}
+                onSend={sendCaller}
+                inputRef={inputRef}
+              />
+            )}
+            {tab === "handoff" && <SmsHandoff sms={snap?.sms ?? []} handoff={snap?.handoff ?? null} />}
+            {tab === "audit" && <AuditLog tools={tools} />}
           </div>
         </div>
       </main>
