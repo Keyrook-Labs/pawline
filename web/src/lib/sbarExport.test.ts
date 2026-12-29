@@ -16,6 +16,18 @@ const AT = new Date("2027-01-02T23:30:00Z");
 const headings = (md: string) => md.split("\n").filter((l) => /^\s*(?:[-*]\s+)?#{1,6}\s/.test(l));
 
 const TWILIO_SID = (prefix: string) => `${prefix}${"0123456789abcdef".repeat(2)}`;
+// Built at run time, so no credential-shaped literal sits in the repository.
+const LLM_KEY = ["sk", "ant", "abcdefghij1234567890"].join("-");
+const splitBy = (mark: string, text: string) => [...text].join(mark);
+
+/** What the Export SBAR (.md) button saves: the text of the Blob handed to the browser. */
+async function exported(b: SbarBrief): Promise<string> {
+  let blob: Blob | undefined;
+  vi.stubGlobal("document", { createElement: () => ({ click: vi.fn(), remove: vi.fn() }), body: { appendChild: vi.fn() } });
+  vi.stubGlobal("URL", { createObjectURL: (x: Blob) => ((blob = x), "blob:sbar"), revokeObjectURL: vi.fn() });
+  downloadSbar(b, AT);
+  return blob!.text();
+}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -104,6 +116,79 @@ describe("SBAR Markdown export", () => {
     const out = redact(`call ${value} now`);
     expect(out).toContain(REDACTED);
     expect(out.replace(/\D/g, "")).toBe("");
+  });
+
+  it.each([
+    ["zero-width space", "\u200b"],
+    ["zero-width joiner", "\u200d"],
+    ["word joiner", "\u2060"],
+    ["byte-order mark", "\ufeff"],
+    ["soft hyphen", "\u00ad"],
+    ["grapheme joiner", "\u034f"],
+    ["bidi embedding", "\u202a"],
+    ["variation selector", "\ufe0f"],
+    ["Hangul filler", "\u3164"],
+    ["tag character", "\u{e0020}"],
+    ["control character", "\u0001"],
+  ])("masks a phone number and keys split by a %s", (_, mark) => {
+    const secrets = ["+12065550199", TWILIO_SID("AC"), TWILIO_SID("SK"), LLM_KEY];
+    expect(redact(secrets.map((s) => splitBy(mark, s)).join(" / "))).toBe(secrets.map(() => REDACTED).join(" / "));
+  });
+
+  it.each([
+    "Call\u200b206-555-0199", // an invisible word break in front of the number
+    "\u202a+1 206 555 0199\u202cnow", // bidi marks around it, as phone apps paste numbers
+    "Call\u200b206\u00ad555\u00ad0199", // split and glued at once
+    "Call\u200b555\u200b-0199", // local 7-digit form
+    "4091\u200b206\u200b555\u200b0199",
+    `token\u200b${splitBy("\u200b", TWILIO_SID("AC"))}\u200bend`,
+    `key\u200b${splitBy("\u00ad", LLM_KEY)}`,
+    "PIN\u200b2\u200b4\u200b0\u200b9",
+  ])("masks a secret that removing the character would glue to its neighbour: %j", (value) => {
+    const out = redact(value);
+    expect(out).toContain(REDACTED);
+    expect(out).not.toMatch(/206|555|0199|2409|0123456789|abcdefghij/);
+  });
+
+  it.each([
+    "¿Cuántos gramos? Mi gata lamió el agua del jarrón hace 30 minutos; ¡el niño se preocupó!",
+    "Señora Muñoz: 1º informe, ½ barra de chocolate… 86.7 mg/kg · Rev 1 → Rev 2",
+  ])("keeps Spanish text intact: %s", (text) => {
+    expect(redact(text)).toBe(text);
+    expect(redact(text.normalize("NFD"))).toBe(text);
+    // A hidden character costs only itself.
+    expect(redact(text.replaceAll(" ", " \u200b"))).toBe(text);
+  });
+
+  it("does not read a breed or a drug as a PIN when hidden characters drop the guards", () => {
+    for (const dose of ["Miniature Pinscher\u200b 1026 mg", "codeine\u00ad 1000 mg"])
+      expect(redact(dose)).not.toContain(REDACTED);
+    expect(redact("PIN\u200b2409")).toBe(`PIN${REDACTED}`);
+  });
+
+  it("saves no phone number or token that a record splits with invisible characters", async () => {
+    const s = CASES.biscuit.rev2;
+    const sid = "AC" + "\u200b" + TWILIO_SID("AC").slice(2);
+    const keySid = "SK" + "\u00ad" + TWILIO_SID("SK").slice(2);
+    const llmKey = "sk-" + "\ufeff" + LLM_KEY.slice(3);
+    const dirty: State = {
+      ...s,
+      pet: { ...s.pet!, age: "11 meses, llame al +1\u200b206\u200b555\u200b0199" },
+      case: {
+        ...s.case!,
+        owner: "José Núñez",
+        allergies: `sulfonamidas (alergia crónica) ${sid} ${keySid}`,
+        symptoms: `temblores, Tel\u200b206\u00ad555\u00ad0142`,
+        erClinicName: `Clínica Muñoz ${llmKey}`,
+      },
+    };
+    const out = await exported(brief(dirty));
+    expect(out).not.toMatch(/[\u00ad\u200b\ufeff]/);
+    expect(out).not.toMatch(/206\D{0,3}555|555\D{0,3}01|0123456789abcdef|abcdefghij|José|Núñez/);
+    expect(out).toContain("sulfonamidas (alergia crónica) \\[redacted\\] \\[redacted\\]");
+    expect(out).toContain("Clínica Muñoz \\[redacted\\]");
+    expect(out).toContain("11 meses, llame al \\[redacted\\]");
+    expect(out).toContain(OWNER_WITHHELD);
   });
 
   it("leaves clinical numbers alone", () => {

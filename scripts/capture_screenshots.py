@@ -336,7 +336,7 @@ async def audit_export(cdp: CDP, name: str, folder: Path) -> dict:
     # Server-side redaction: PINs and phone numbers are masked (the clinic record itself stays in the file).
     bad = [f"PIN {EXPECTED[name]['pin']}"] if re.search(rf"(?<![\d.]){EXPECTED[name]['pin']}(?![\d.])", raw) else []
     bad += [f"phone or token {m}" for m in PHONE_OR_TOKEN.findall(raw)]
-    if data["schema"] != "pawline.audit/v1" or data["app"]["version"] != "2.4.0" or data["sbar"]["acuity"] != "RED":
+    if data["schema"] != "pawline.audit/v1" or data["app"]["version"] != "2.5.0" or data["sbar"]["acuity"] != "RED":
         bad.append("unexpected audit content")
     return {"file": path.name, "bytes": len(raw), "frames": data["conversationRelay"]["framesSeen"], "bad": bad}
 
@@ -433,6 +433,14 @@ def problems(report: dict) -> list[str]:
     return bad
 
 
+async def close_browser(chrome_port: int) -> None:
+    """Ask Chrome to quit over DevTools, so it takes its own child processes with it."""
+    version = httpx.get(f"http://127.0.0.1:{chrome_port}/json/version", timeout=5).json()
+    async with websockets.connect(version["webSocketDebuggerUrl"]) as ws:
+        await ws.send(json.dumps({"id": 1, "method": "Browser.close"}))
+        await ws.recv()
+
+
 def main() -> int:
     if not (ROOT / "web" / "dist" / "index.html").exists():
         print("web/dist missing: run `cd web && npm run build` first", file=sys.stderr)
@@ -478,10 +486,14 @@ def main() -> int:
             print("problems:\n  " + "\n  ".join(bad), file=sys.stderr)
         return 1 if bad else 0
     finally:
-        # Stop only the two processes started here.
+        # Stop only the two processes started here: Chrome over DevTools, the server by its PID.
         if chrome:
-            chrome.terminate()
-            chrome.wait(timeout=10)
+            try:
+                asyncio.run(close_browser(chrome_port))
+                chrome.wait(timeout=10)
+            except Exception:
+                chrome.terminate()
+                chrome.wait(timeout=10)
         server.terminate()
         server.wait(timeout=10)
         shutil.rmtree(PROFILE, ignore_errors=True)

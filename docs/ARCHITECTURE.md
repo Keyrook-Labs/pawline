@@ -57,9 +57,22 @@ no dose math of its own.
 ## SBAR Markdown export
 
 `lib/sbarExport.ts` formats the `SbarBrief` behind the intake sheet, so the figures match the sheet. Each value is
-NFKC-normalised and stripped of invisible characters, then redacted (phone numbers, Twilio SIDs, API keys, JWTs,
-simulator session IDs, PIN digits, the owner's name), then escaped for Markdown. The order matters: redacting before
-normalising would let a zero-width character split a phone number past the patterns. Nothing is uploaded.
+stripped of invisible characters, redacted (phone numbers, Twilio SIDs, API keys, JWTs, simulator session IDs, PIN
+digits, the owner's name), then escaped for Markdown. Nothing is uploaded.
+
+## Redaction and invisible characters
+
+The audit export (`server/audit.py`) and the SBAR export (`lib/sbarExport.ts`) apply the same three steps to each string:
+
+1. **Strip hidden characters:** Unicode format (`Cf`) and default-ignorable code points, plus non-whitespace controls.
+   Otherwise a zero-width space or soft hyphen splits a number or a key past the patterns.
+2. **Match.** The patterns normally refuse to start or end inside a longer word or number. A string that carried a hidden
+   character is matched without those guards, because step 1 may have glued a secret to its neighbour. It can therefore
+   mask more than usual.
+3. **Fold and look again.** NFKC turns fullwidth digits and letters into ASCII. The folded string is exported only if it
+   revealed something to mask, so `º`, `½` and accented text stay as written.
+
+The live console still shows the transcript as it arrived; redaction applies to the two downloads.
 
 ## Browser simulator isolation
 
@@ -106,7 +119,7 @@ back to it for a turn if the API errors.
 | `/ws/relay` | Signature on the WS handshake for real calls; `?sim=1` allowed only if `ALLOW_SIMULATOR=true` |
 | `/ws/relay?sim=1` | `SIM-…` session IDs only (`1008` otherwise), no real SMS, never displaces a phone call |
 | `/api/toxicology/*` | Public reference data: read-only, strict request schema, input never echoed in errors |
-| `/api/sessions/{id}/audit` | Server-side redaction of PINs, phone numbers (any common format) and account tokens |
+| `/api/sessions/{id}/audit` | Server-side redaction of PINs, phone numbers (any common format) and account tokens, invisible characters stripped first |
 | `/ws/console/live`, non-sim sessions | `CONSOLE_API_KEY` via `X-Console-Api-Key` or the `auth.<key>` subprotocol (server selects `pawline.console`, never echoes the key) |
 | `SIM-…` sessions | 128-bit random IDs act as capabilities for the browser that created them |
 | `/api/twilio/token` | Same-origin `Origin`/`Referer` check, 10 tokens/hour/IP, 15-minute TTL, outgoing-only grant |

@@ -22,6 +22,17 @@ A receptionist can't do `mg/kg` toxicology in their head, and a generic chatbot 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
 
+## What's new in v2.5
+
+- **Invisible characters can no longer split a secret past redaction.** Zero-width spaces, soft hyphens, byte-order
+  marks, bidi marks and every other Unicode format or default-ignorable character are removed before phone numbers,
+  Twilio SIDs and model keys are matched, in both `Export Audit Log (.json)` (server) and `Export SBAR (.md)` (browser).
+- **Removing one can't hide a secret either.** `Call` + zero-width space + `206-555-0123` would otherwise become
+  `Call206-555-0123`, which no longer looks like a number on its own, so text that carried a hidden character is matched
+  without word-boundary guards.
+- **English and Spanish text stays as written:** accents, `¿`, `¡`, `º` and `½` are untouched.
+- The [demo script](docs/DEMO_SCRIPT.md) now walks through the Toxin Guide and both exports.
+
 ## What's new in v2.4
 
 - **Toxin Guide (header button): check the engine in one click.** A live what-if dose check over the same deterministic
@@ -124,8 +135,9 @@ that same page on Letter or A4. A long call shrinks the type, and condenses a lo
 **Export SBAR (.md)**, in the same preview, saves `pawline-sbar-<case>.md`: signalment, species and weight, the dose math,
 thresholds and their source, safety flags, a timeline in UTC with the estimated exposure time, the ER bay, ETA and the
 owner checklist. It is built in the browser from the brief on screen. Before anything is written it removes phone numbers
-(including spaced, dashed and zero-width-split forms), Twilio SIDs, API keys, JWTs, simulator session IDs, PIN digits and
-the owner's name, then escapes the text so a pet name or clinic record can't add a link, image, heading or `@mention`.
+(including spaced, dashed, fullwidth and invisible-character-split forms), Twilio SIDs, API keys, JWTs, simulator session
+IDs, PIN digits and the owner's name, then escapes the text so a pet name or clinic record can't add a link, image,
+heading or `@mention`.
 
 Sources, as cited on the sheet:
 
@@ -213,8 +225,8 @@ Five wrong PINs lock entry for 60 s (per caller number on real calls). Unverifie
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                        # 228 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 186 Vitest tests
+.venv/bin/pytest -q                                        # 254 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 209 Vitest tests
 .venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome: replays, ER sheets, guide, exports
 ```
 

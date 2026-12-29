@@ -39,7 +39,10 @@ mechanism, emesis contraindications and linked Merck Veterinary Manual / FDA sou
 `GET /api/toxicology/catalog` and `POST /api/toxicology/check`, with no model in the loop.
 
 The handoff also leaves the console: **Export SBAR (.md)** saves the case as Markdown for an EHR note or a Slack thread,
-with phone numbers, tokens, PIN digits and the owner's name removed and record text escaped. And the public browser
+with phone numbers, tokens, PIN digits and the owner's name removed and record text escaped. **Export Audit Log (.json)**
+in the protocol inspector downloads the relay frames, tool latencies and case revisions, redacted on the server. Both
+exports strip invisible Unicode characters first, so a zero-width space or soft hyphen can't split a phone number or a
+key past redaction, and Spanish text stays as written. And the public browser
 simulator is fenced off from real calls: it can only name `SIM-…` sessions (anything else is closed with `1008`), never
 takes over the operator's live feed from a phone call, and never sends a real text.
 
@@ -65,11 +68,12 @@ unsaved session, so they never touch real cases.
 - **Console:** React 19 + TypeScript + Vite. A bespoke SVG threshold meter with the Rev 1 → Rev 2 jump, an ER bay map,
   triage chart with revision diff, SMS, SBAR and whisper cards, a bilingual transcript with struck-through rolled-back
   speech, a protocol inspector showing every relay frame, and quiet WebAudio line tones (never OS speech).
-- **Tests:** 228 pytest tests (dose maths, true vs false lily separation, dog xylitol/birch sugar, species guard,
+- **Tests:** 254 pytest tests (dose maths, true vs false lily separation, dog xylitol/birch sugar, species guard,
   no-home-emesis rule, the toxicology reference API and its input validation, simulator isolation, server-redacted audit
-  JSON export, TwiML, HMAC, PIN lockout, barge-in, handoff, silence fallback, Spanish, both replays) and 186 Vitest tests
-  (replay parity, SBAR and intake sheet, SBAR Markdown redaction and escaping, Toxin Guide, audit export client, journey
-  steps, tone gating, DTMF, speech slicing, meter projection, diff parsing, CSS hygiene) — **414 tests total**. The web
+  JSON export and its invisible-character bypasses, TwiML, HMAC, PIN lockout, barge-in, handoff, silence fallback, Spanish,
+  both replays) and 209 Vitest tests (replay parity, SBAR and intake sheet, SBAR Markdown redaction and escaping, Toxin
+  Guide, audit export client, journey steps, tone gating, DTMF, speech slicing, meter projection, diff parsing, CSS
+  hygiene) — **463 tests total**. The web
   tests format fixtures that backend tests check against the live engine and API.
 
 ## Challenges
@@ -81,8 +85,9 @@ unsaved session, so they never touch real cases.
 - Saying nothing that isn't true. A lily has no dose, so every `mg/kg` figure had to disappear from speech, SMS, whisper
   and sheet for it, and "lily of the valley" had to stop matching the true-lily rule.
 - Knowing which animal the caller means when the record on file is a dog and the cat chewed the lily.
-- Redacting a Markdown export in the right order: a zero-width character inside a phone number defeats the pattern
-  unless the text is normalised first.
+- Redacting around characters nobody can see. A zero-width space inside a phone number defeats the pattern, so it has
+  to be removed first. But removing one that sat between "Call" and the number glues the two into one word, which defeats
+  the pattern a different way. Text that carried a hidden character is now matched without word boundaries.
 
 ## What we're proud of
 

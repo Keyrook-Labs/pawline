@@ -1,12 +1,14 @@
 """Redacted export of one call, for reading offline: relay frames, tool timings, case revisions and SBAR fields.
 
 Redaction happens here, so the downloaded file is clean whoever asked for it. PINs, phone numbers and account
-identifiers are masked; settings and credentials are never read.
+identifiers are masked; settings and credentials are never read. Invisible characters are removed before matching, so
+they cannot split a number or a key past the patterns.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
@@ -20,19 +22,39 @@ SECRET_KEYS = {"pin", "buffer", "accountSid", "callerName"}
 PHONE_KEYS = {"from", "to", "caller", "called", "forwardedFrom"}
 ACUITY = {"CRITICAL_ER": "RED", "URGENT_ER": "AMBER", "VET_CALLBACK": "AMBER", "SAFE_MONITOR": "GREEN"}
 
+# Characters nobody sees: Unicode format (Cf) and default-ignorable code points, plus non-whitespace controls.
+HIDDEN_RE = re.compile(
+    "[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160"
+    "\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb"
+    "\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
+)
+
 _SEP = r"[\s,.-]{0,2}"
 _WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|cero|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)"
+
+
+def _spoken_pin(keyword: str, edge: str) -> re.Pattern[str]:
+    digits = rf"(?:\d{_SEP}){{3}}\d"
+    words = rf"(?:{edge}{_WORD}{edge}[\s,-]*){{4,}}"
+    return re.compile(rf"({keyword}[^0-9.?!]{{0,20}}?)({digits}|{words})", re.IGNORECASE)
+
+
+# E.164, plus the spaced, dashed and bracketed forms a caller says or types, each as (guard, number, guard).
+_PHONES = (
+    (r"(?<![\w.])", r"\+[1-9](?:[\s().-]{0,3}\d){6,14}", r"(?!\w)"),  # international
+    (r"(?<![\w.+-])", r"(?:1[\s.-]?)?(?:\(\d{3}\)|\d{3}[\s.-]?)\s?\d{3}[\s.-]?\d{4}", r"(?!\w|[.-]\d)"),  # North American
+    (r"(?<![\w.-])", r"\d{3}-\d{4}", r"(?!\w|-\d)"),  # local 7-digit
+)
+# The guards stop a match inside a longer word or number.
+PHONE_RE = re.compile("|".join(before + number + after for before, number, after in _PHONES))
 # "My PIN is 2 4 0 9" or "the code is two four zero nine": masked even if it is not a PIN on file.
-SPOKEN_PIN_RE = re.compile(
-    rf"(\b(?:pin|code|c[oó]digo)\b[^0-9.?!]{{0,20}}?)((?:\d{_SEP}){{3}}\d|(?:\b{_WORD}\b[\s,-]*){{4,}})", re.IGNORECASE
-)
-# E.164, plus the spaced, dashed and bracketed forms a caller says or types.
-PHONE_RE = re.compile(
-    r"(?<![\w.])\+[1-9](?:[\s().-]{0,3}\d){6,14}(?!\w)"  # international
-    r"|(?<![\w.+-])(?:1[\s.-]?)?(?:\(\d{3}\)|\d{3}[\s.-]?)\s?\d{3}[\s.-]?\d{4}(?!\w|[.-]\d)"  # North American
-    r"|(?<![\w.-])\d{3}-\d{4}(?!\w|-\d)"  # local 7-digit
-)
+SPOKEN_PIN_RE = _spoken_pin(r"\b(?:pin|code|c[oó]digo)\b", r"\b")
 ACCOUNT_RE = re.compile(r"\b(?:AC|SK)[0-9a-fA-F]{32}\b|\bsk-[A-Za-z0-9_-]{16,}")
+# Text that carried hidden characters is matched without guards: removing those can glue a secret to its neighbour
+# ("call" + U+200B + the number). A phone match then takes the rest of its digit run with it.
+GLUED_PHONE_RE = re.compile("(?:" + "|".join(number for _, number, _ in _PHONES) + r")\d*")
+GLUED_SPOKEN_PIN_RE = _spoken_pin(r"(?:pin|code|c[oó]digo)(?![a-z])", "")  # "Pinscher 1026 mg" is still no PIN
+GLUED_ACCOUNT_RE = re.compile(r"(?:AC|SK)[0-9a-fA-F]{32}|sk-[A-Za-z0-9_-]{16,}")
 
 
 def _iso(at: float) -> str:
@@ -41,8 +63,21 @@ def _iso(at: float) -> str:
 
 def entered_pins(s: CallSession) -> set[str]:
     """Every full PIN tried on this call, right or wrong."""
-    tried = (str(t["args"].get("pin", "")).strip() for t in s.tools if t["name"] == "lookup_pet_record")
+    tried = (HIDDEN_RE.sub("", str(t["args"].get("pin", ""))).strip()
+             for t in s.tools if t["name"] == "lookup_pet_record")
     return {pin for pin in tried if len(pin) >= 4 and pin.isdigit()}
+
+
+def _mask(text: str, pins: set[str], glued: bool) -> str:
+    if glued:
+        text = GLUED_ACCOUNT_RE.sub(MASK, text)  # before an unguarded pattern can bite digits out of a key
+    # Phones first: a PIN pass could otherwise break a number apart and leave the rest of it in the file.
+    text = (GLUED_PHONE_RE if glued else PHONE_RE).sub(lambda m: f"{MASK} {m.group()[-4:]}", text)
+    text = (GLUED_SPOKEN_PIN_RE if glued else SPOKEN_PIN_RE).sub(lambda m: m.group(1) + MASK, text)
+    for pin in pins:
+        digits = _SEP.join(pin)
+        text = re.sub(digits if glued else rf"(?<![0-9A-Za-z]){digits}(?![0-9A-Za-z])", MASK, text)
+    return text if glued else ACCOUNT_RE.sub(MASK, text)
 
 
 def redact(value: Any, pins: set[str], key: str | None = None) -> Any:
@@ -58,14 +93,17 @@ def redact(value: Any, pins: set[str], key: str | None = None) -> Any:
         return MASK
     if not isinstance(value, str):
         return value
-    if key in PHONE_KEYS and sum(c.isdigit() for c in value) >= 7:
-        return f"{MASK} {value[-4:]}"
-    # Phones first: a PIN pass could otherwise break a number apart and leave the rest of it in the file.
-    value = PHONE_RE.sub(lambda m: f"{MASK} {m.group()[-4:]}", value)
-    value = SPOKEN_PIN_RE.sub(lambda m: m.group(1) + MASK, value)
-    for pin in pins:
-        value = re.sub(rf"(?<![0-9A-Za-z]){_SEP.join(pin)}(?![0-9A-Za-z])", MASK, value)
-    return ACCOUNT_RE.sub(MASK, value)
+    text = HIDDEN_RE.sub("", value)
+    glued = text != value
+    if key in PHONE_KEYS and sum(c.isdigit() for c in text) >= 7:
+        return f"{MASK} {text[-4:]}"
+    text = _mask(text, pins, glued)
+    # Fullwidth and other compatibility forms hide digits and letters from the patterns. Fold them and look again, but
+    # keep the original characters (º, ½) unless that turns something up.
+    folded = unicodedata.normalize("NFKC", text)
+    if folded != text and (masked := _mask(folded, pins, glued)) != folded:
+        return masked
+    return text
 
 
 def _sbar(s: CallSession) -> dict | None:

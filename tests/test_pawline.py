@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 from pathlib import Path
 
 import httpx
@@ -1685,10 +1686,12 @@ def test_reference_api_needs_no_console_key_and_opens_no_session(tmp_path, clock
     assert app.state.registry.latest() is None
 
 
-def test_server_and_web_package_are_version_2_4_0(client):
-    assert client.get("/api/health").json()["version"] == "2.4.0"
+def test_server_and_web_package_are_version_2_5_0(client):
+    assert client.get("/api/health").json()["version"] == "2.5.0"
     for name in ("package.json", "package-lock.json"):
-        assert json.loads((DEMO_TS.parents[2] / name).read_text(encoding="utf-8"))["version"] == "2.4.0"
+        package = json.loads((DEMO_TS.parents[2] / name).read_text(encoding="utf-8"))
+        assert package["version"] == "2.5.0"
+        assert package.get("packages", {}).get("", package)["version"] == "2.5.0"
 
 
 # web/src/lib/toxGuide.test.ts renders these. Regenerate after an intentional change:
@@ -1827,3 +1830,94 @@ def test_audit_export_of_a_call_holds_no_phone_number(client):
     assert "206-555-0123" in snap["transcript"][-2]["text"]  # the live console still shows what was said
     raw = client.get("/api/sessions/SIM-callback/audit").text
     assert "206-555-0123" not in raw and not re.search(r"206 555 0\d{3}", raw)
+
+
+# =============================================================== v2.5 audit export: invisible characters split nothing
+
+# Built at run time, so no credential-shaped literal sits in the repository.
+FAKE_SID = "AC" + "0123456789abcdef" * 2
+FAKE_KEY_SID = "SK" + "fedcba9876543210" * 2
+FAKE_LLM_KEY = "sk-" + "ant-abcdefghij1234567890"
+INVISIBLE = ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u034f", "\u180e", "\u202a", "\u2066",
+             "\ufe0f", "\u3164", "\U000e0020", "\x01"]
+
+
+def split_by(mark: str, text: str) -> str:
+    return mark.join(text)
+
+
+@pytest.mark.parametrize("mark", INVISIBLE, ids=lambda c: f"U+{ord(c):04X}")
+def test_audit_masks_a_phone_number_and_keys_split_by_an_invisible_character(mark):
+    from server.audit import redact
+    phone, sid, key_sid, llm_key = (split_by(mark, s) for s in ("+12065550199", FAKE_SID, FAKE_KEY_SID, FAKE_LLM_KEY))
+    cleaned = redact({"text": f"call {phone} sid {sid} key {key_sid} model {llm_key}", "from": phone}, set())
+    assert cleaned == {"text": "call •••• 0199 sid •••• key •••• model ••••", "from": "•••• 0199"}
+
+
+@pytest.mark.parametrize("text", [
+    "Call\u200b206-555-0199",  # an invisible word break in front of the number
+    "\u202a+1 206 555 0199\u202cnow",  # bidi marks around it, as phone apps paste numbers
+    "Call\u200b206\u00ad555\u00ad0199",  # split and glued at once
+    "Call\u200b555\u200b-0199",  # local 7-digit form
+    "4091\u200b206\u200b555\u200b0199",
+])
+def test_audit_masks_a_number_that_removing_the_character_would_glue_to_its_neighbour(text):
+    from server.audit import redact
+    cleaned = redact({"text": text}, set())["text"]
+    assert "•••• 0199" in cleaned and not re.search(r"206|555|\d{5}", cleaned)
+
+
+def test_audit_masks_glued_keys_and_split_pins():
+    from server.audit import redact
+    # A model key has no fixed length, so it takes the glued word with it.
+    for secret, rest in ((FAKE_SID, "end"), (FAKE_KEY_SID, "end"), (FAKE_LLM_KEY, "")):
+        assert redact(f"token\u200b{split_by(chr(0x200b), secret)}\u200bend", set()) == f"token••••{rest}"
+    assert redact("My PIN is 2\u200b4\u200b0\u200b9", set()) == "My PIN is ••••"
+    assert redact("keyed 2\u200b4\u200b0\u200b9", {"2409"}) == "keyed ••••"
+    assert redact("pin\u200b1\u200b2\u200b3\u200b4", set()) == "pin••••"
+    assert redact("PIN\u200b2409", set()) == "PIN••••"
+    for dose in ("Miniature Pinscher\u200b 1026 mg", "codeine\u00ad 1000 mg"):
+        assert "••••" not in redact(dose, set())
+
+
+def test_audit_still_folds_fullwidth_forms():
+    from server.audit import redact
+    assert redact("call \uff12\uff10\uff16\uff0d\uff15\uff15\uff15\uff0d\uff10\uff11\uff19\uff19", set()) == "call •••• 0199"
+
+
+@pytest.mark.parametrize("text", [
+    "¿Cuántos gramos? Mi gata lamió el agua del jarrón hace 30 minutos; ¡el niño se preocupó!",
+    "Señora Muñoz: 1º informe, ½ barra de chocolate… 86.7 mg/kg · Rev 1 → Rev 2",
+    "Biscuit ate 3 bars × 342 mg = 1026 mg ÷ 18.00 kg at 1420 Fairview Ave N",
+])
+def test_audit_keeps_english_and_spanish_text_intact(text):
+    from server.audit import redact
+    for written in (text, unicodedata.normalize("NFD", text)):
+        assert redact(written, {"2409"}) == written
+    # A hidden character costs only itself: accents, ordinals and clinical figures stay as written.
+    assert redact(text.replace(" ", " \u200b"), {"2409"}) == text
+
+
+def test_audit_hidden_class_covers_every_unicode_format_character_and_no_whitespace():
+    from server.audit import HIDDEN_RE
+    formats = [chr(c) for c in range(0x110000) if unicodedata.category(chr(c)) == "Cf"]
+    assert len(formats) > 150 and [f"U+{ord(c):04X}" for c in formats if not HIDDEN_RE.fullmatch(c)] == []
+    assert not HIDDEN_RE.search(" \t\n\r\x0b\x0c\x85\u00a0\u2028\u3000")
+
+
+def test_audit_endpoint_holds_no_phone_number_or_key_split_by_invisible_characters(client):
+    phone, sid = "+1\u200b206\u200b555\u200b0199", "AC" + "\u200b" + FAKE_SID[2:]
+    key_sid, llm_key = "SK" + "\u00ad" + FAKE_KEY_SID[2:], "sk-" + "\ufeff" + FAKE_LLM_KEY[3:]
+    spoken = (f"My dog ate a bar of milk chocolate, call {phone} or 206\u00ad555\u00ad0142, "
+              f"sid {sid} key {key_sid} model {llm_key}")
+    _, snap = talk(client, "SIM-invisible", spoken, pin=BISCUIT_PIN)
+    assert phone in snap["transcript"][-2]["text"]  # the live console still shows what arrived
+    resp = client.get("/api/sessions/SIM-invisible/audit")
+    prompts = [f["data"]["voicePrompt"] for f in resp.json()["conversationRelay"]["frames"] if f["type"] == "prompt"]
+    assert prompts == ["My dog ate a bar of milk chocolate, call •••• 0199 or •••• 0142, "
+                       "sid •••• key •••• model ••••"]
+    visible = re.sub("[\u200b\u00ad\ufeff]", "", resp.text)
+    assert visible == resp.text
+    for leaked in ("2065550", "206555", FAKE_SID[2:], FAKE_KEY_SID[2:], FAKE_LLM_KEY[3:]):
+        assert leaked not in visible
+

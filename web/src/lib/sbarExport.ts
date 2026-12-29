@@ -2,45 +2,76 @@
  * The ER SBAR handoff as redacted Markdown (`pawline-sbar-<case>.md`), for an EHR note or a Slack thread.
  *
  * A pure formatter over the same `SbarBrief` the intake sheet shows, so the numbers match the sheet. Every value is
- * normalised, redacted (phone numbers, tokens, PIN digits, the owner's name) and then escaped, in that order, so
- * nothing a caller said or a record holds can become a link, heading, image, HTML or @mention.
+ * stripped of invisible characters, redacted (phone numbers, tokens, PIN digits, the owner's name) and then escaped,
+ * in that order, so nothing a caller said or a record holds can become a link, heading, image, HTML or @mention.
  */
 import type { SbarBrief, SbarKey } from "./sbar";
 
 export const REDACTED = "[redacted]";
 export const OWNER_WITHHELD = "Owner on file (name withheld)";
 
-// Soft hyphens, zero-width and bidirectional-override characters can split a phone number or a token so that it
-// slips past redaction, or reorder what the reader sees.
-const INVISIBLE = /[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g;
-// Newlines and other controls: each value stays on its own line, so it cannot open a new Markdown block.
-const BREAKS = /[\u0000-\u0020\u007f-\u00a0\u2028\u2029\s]+/g;
+// Characters nobody sees (soft hyphens, zero-width and bidi-override marks, every Unicode format or default-ignorable
+// code point, non-whitespace controls) can split a phone number or a token past redaction, or reorder the text.
+const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u0000-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f]/gu;
+// Newlines and other whitespace: each value stays on its own line, so it cannot open a new Markdown block.
+const BREAKS = /[\s\u0085]+/g;
 
 // Phone separators, including the Unicode dashes that word processors and speech-to-text substitute for "-".
 const DASH = String.raw`\-\u2010-\u2015\u2212`;
 const SEP = String.raw`[\s.${DASH}]`;
 
+/**
+ * A secret as guard, body and guard. The guards stop a match inside a longer word or number. Text that carried hidden
+ * characters is matched by the body alone, because removing them can glue a secret to its neighbour ("call" + U+200B +
+ * the number); the rest of a digit run goes with it.
+ */
+const secret = (before: string, body: string, after: string, flags = "g") => ({
+  guarded: new RegExp(before + body + after, flags),
+  glued: new RegExp(String.raw`(?:${body})\d*`, flags),
+});
+const WORD = String.raw`\b`;
+
 const SECRETS = [
-  /\b(?:AC|AP|CA|CF|MM|MZ|PN|RE|SK|SM|VX)[0-9a-f]{32}\b/gi, // Twilio SIDs
-  /\bSIM-[\w-]{16,}/gi, // simulator session IDs open that session's feed
-  /\bsk-[\w-]{16,}/g, // model provider keys
-  /\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]+/g, // JWTs
-  /\bBearer\s+[\w.~+/=-]{8,}/gi,
-  /\b[0-9a-f]{32,}\b/gi, // any other long hex secret
-  new RegExp(String.raw`\+\s?\d(?:[\s().${DASH}]{0,3}\d){6,14}`, "g"), // international numbers
-  new RegExp(String.raw`(?<![\w.])(?:1${SEP}?)?(?:\(\d{3}\)|\d{3}${SEP})\s?\d{3}${SEP}?\d{4}(?!\w)`, "g"), // North American
-  /(?<![\w.,-])\d{10,15}(?!\w|[.,]\d)/g, // bare digit runs
-  new RegExp(String.raw`(?<![\w.${DASH}])\d{3}[.${DASH}]\d{4}(?!\w|[.${DASH}]\d)`, "g"), // local 7-digit numbers
+  secret(WORD, "(?:AC|AP|CA|CF|MM|MZ|PN|RE|SK|SM|VX)[0-9a-f]{32}", WORD, "gi"), // Twilio SIDs
+  secret(WORD, String.raw`SIM-[\w-]{16,}`, "", "gi"), // simulator session IDs open that session's feed
+  secret(WORD, String.raw`sk-[\w-]{16,}`, ""), // model provider keys
+  secret(WORD, String.raw`eyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]+`, ""), // JWTs
+  secret(WORD, String.raw`Bearer\s+[\w.~+/=-]{8,}`, "", "gi"),
+  secret(WORD, "[0-9a-f]{32,}", WORD, "gi"), // any other long hex secret
+  secret("", String.raw`\+\s?\d(?:[\s().${DASH}]{0,3}\d){6,14}`, ""), // international numbers
+  secret( // North American
+    String.raw`(?<![\w.])`,
+    String.raw`(?:1${SEP}?)?(?:\(\d{3}\)|\d{3}${SEP})\s?\d{3}${SEP}?\d{4}`,
+    String.raw`(?!\w)`,
+  ),
+  secret(String.raw`(?<![\w.,-])`, String.raw`\d{10,15}`, String.raw`(?!\w|[.,]\d)`), // bare digit runs
+  secret(String.raw`(?<![\w.${DASH}])`, String.raw`\d{3}[.${DASH}]\d{4}`, String.raw`(?!\w|[.${DASH}]\d)`), // local 7-digit
 ];
-const SPOKEN_PIN = /(\b(?:PIN|c[oó]digo)\b\D{0,12})\d(?:[\s-]?\d){3,}/gi;
+const spokenPin = (keyword: string) => new RegExp(String.raw`(${keyword}\D{0,12})\d(?:[\s-]?\d){3,}`, "gi");
+const SPOKEN_PIN = {
+  guarded: spokenPin(String.raw`\b(?:PIN|c[oó]digo)\b`),
+  glued: spokenPin("(?:PIN|c[oó]digo)(?![a-z])"), // "Pinscher 1026 mg" is still not a PIN
+};
+
+function mask(text: string, edges: "guarded" | "glued"): string {
+  const out = SECRETS.reduce((t, s) => t.replace(s[edges], REDACTED), text);
+  return out.replace(SPOKEN_PIN[edges], `$1${REDACTED}`);
+}
 
 export function normalise(text: string): string {
-  return text.normalize("NFKC").replace(INVISIBLE, "").replace(BREAKS, " ").trim();
+  return text.replace(HIDDEN, "").normalize("NFC").replace(BREAKS, " ").trim();
 }
 
 export function redact(text: string, owner: string | null = null): string {
-  let out = SECRETS.reduce((t, pattern) => t.replace(pattern, REDACTED), normalise(text));
-  out = out.replace(SPOKEN_PIN, `$1${REDACTED}`);
+  const edges = text.search(HIDDEN) < 0 ? "guarded" : "glued";
+  let out = mask(normalise(text), edges);
+  // Fullwidth and other compatibility forms hide digits and letters from the patterns. Fold them and look again, but
+  // keep the original characters (º, ½) unless that turns something up.
+  const folded = out.normalize("NFKC");
+  if (folded !== out) {
+    const masked = mask(folded, edges);
+    if (masked !== folded) out = masked;
+  }
   const name = owner ? normalise(owner) : "";
   return name ? out.split(`Owner ${name}`).join(OWNER_WITHHELD).split(name).join(REDACTED) : out;
 }
