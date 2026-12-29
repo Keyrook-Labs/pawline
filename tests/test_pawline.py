@@ -2678,7 +2678,39 @@ def test_lowercase_self_intro_partial_spoken_pin_and_hotline_preserved_against_4
 
 def test_model_output_unscheduled_callback_promise_is_scrubbed():
     from server.llm import _scrub_unscheduled_callback_promise
-    hallucinated = "That is in the mild GI range. An on-call vet should call you back within 30 minutes. Watch closely."
-    cleaned = _scrub_unscheduled_callback_promise(hallucinated, es=False)
-    assert "30 minutes" not in cleaned and "888-426-4435" in cleaned
-    assert "Watch closely." in cleaned
+    for hallucinated in (
+        "That is in the mild GI range. An on-call vet should call you back within 30 minutes. Watch closely.",
+        "Expect a call from the on-call veterinarian in 30 minutes. Watch closely.",
+    ):
+        cleaned = _scrub_unscheduled_callback_promise(hallucinated, es=False)
+        assert "30 minutes" not in cleaned and "888-426-4435" in cleaned
+        assert "Watch closely." in cleaned
+
+
+def test_v263_micro_p1_closures(tmp_path, clock):
+    # 1. PIN + rat poison in same utterance loads pet record AND escalates immediately.
+    s_pin_rat, turn_pin_rat = engine_case(tmp_path, clock, f"PIN {BISCUIT_PIN}, my dog ate rat poison")
+    assert s_pin_rat.pet is not None and turn_pin_rat.ends and s_pin_rat.handoff is not None
+
+    # 2. Prior SAFE_MONITOR case + rat poison upgrades case tier to CRITICAL_ER and overrides whisper.
+    s_safe_rat, turn_safe_rat = engine_case(
+        tmp_path, clock,
+        "My 30 kg dog ate one square of milk chocolate",
+        "Oh wait, he also got into rat poison",
+    )
+    assert turn_safe_rat.ends and s_safe_rat.case["tier"] == "CRITICAL_ER"
+    assert "rat poison" in s_safe_rat.handoff["whisper"].lower()
+    assert "monitor at home" not in s_safe_rat.handoff["whisper"].lower()
+
+    # 3. "1 gram bar of milk chocolate and 2400 mg of ibuprofen" => 240 mg/kg CRITICAL_ER.
+    s_mix, turn_mix = engine_case(tmp_path, clock, "My 10 kg dog ate a 1 gram bar of milk chocolate and 2400 mg of ibuprofen")
+    assert s_mix.case is not None and s_mix.case["toxin"] == "ibuprofen" and s_mix.case["doseMgKg"] == 240.0
+    assert s_mix.case["tier"] == "CRITICAL_ER" and turn_mix.ends
+
+    # 4. Additive lower-risk milk chocolate does not overwrite baking chocolate's 2-square dose.
+    s_add, _ = engine_case(
+        tmp_path, clock,
+        "My 20 kg dog ate 2 squares of baking chocolate",
+        "He also ate one square of milk chocolate",
+    )
+    assert s_add.case is not None and s_add.case["toxin"] == "baking_chocolate" and s_add.case["doseMgKg"] == 39.0

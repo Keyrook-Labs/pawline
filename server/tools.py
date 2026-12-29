@@ -577,15 +577,19 @@ class ToolRunner:
         signs = sorted(s.slots.symptoms & tx.CRITICAL_SIGNS)
         if args.get("red_flag"):
             signs.append(str(args["red_flag"])[:40])
-        if c is not None:
-            c["status"] = "HANDOFF"
-        elif signs:
+        if signs:
             toxin = tx.TOXINS.get(s.slots.toxin or "")
             s.red_flag = {
                 "signs": signs, "species": s.slots.species, "weightKg": s.slots.weight_kg,
                 "toxin": s.slots.toxin, "toxinName": toxin.name if toxin else None,
                 "petName": (s.pet or {}).get("name"), "at": self.clock(),
             }
+        if c is not None:
+            c["status"] = "HANDOFF"
+            if signs and c.get("tier") != "CRITICAL_ER":
+                c["tier"] = "CRITICAL_ER"
+                c["erBayPriority"] = "P1"
+                handoff_data["tier"] = "CRITICAL_ER"
         now = self.clock()
         handoff = {
             "reason": reason,
@@ -683,8 +687,10 @@ def build_whisper(case: dict | None, language: str = "en-US", reason: str | None
         tier = f"{_TIER_WORDS.get(case['tier'], case['tier'])} tier"
     dose = "" if case.get("doseMgKg") is None else f"{case['doseMgKg']:g} milligrams per kilogram {case['toxinName']}, "
     parts = [f"Pawline urgent triage handoff, revision {case['revision']}: {patient}, {dose}{tier}."]
-    if live_signs and case.get("tier") != "CRITICAL_ER":
-        parts.append(f"Active red-flag signs: {', '.join(live_signs)}. Disregard earlier lower tier.")
+    recorded_signs = (case.get("symptoms") or "").lower()
+    unrecorded_signs = [sg for sg in live_signs if sg.lower() not in recorded_signs]
+    if unrecorded_signs:
+        parts.append(f"Active red-flag signs: {', '.join(unrecorded_signs)}.")
     if not dose:  # any exposure counts: name it instead of a number
         name = case["toxinName"]
         parts.append(f"{name[0].upper()}{name[1:]} exposure: {case['amount']}, dose independent.")

@@ -328,7 +328,7 @@ def _normalise_dose(low: str) -> str:
 def parse_sizes(low: str, primary_toxin: str | None = None) -> Dose | None:
     """Read weighed amounts and strengths. ``None`` when the caller named no weight or strength at all."""
     low = _normalise_dose(low)
-    items: list[tuple[float | None, str | None, float, str]] = []  # (count, item unit, size, size unit)
+    items: list[tuple[float | None, str | None, float, str, int, int]] = []  # (count, item unit, size, size unit, start, end)
     totals: list[tuple[float, str, int, int]] = []
     for m in MASS_RE.finditer(low):
         value, unit = float(m.group("n")), _MASS_UNIT[m.group("u")]
@@ -339,7 +339,7 @@ def parse_sizes(low: str, primary_toxin: str | None = None) -> Dose | None:
         if _negated(low, head.start() if head else m.start()):
             continue
         if times:
-            items.append((float(times.group(1)), "tablet" if unit == "mg" else None, value, unit))
+            items.append((float(times.group(1)), "tablet" if unit == "mg" else None, value, unit, m.start(), m.end()))
             continue
         # "800mg ibuprofen, 3 pills": a tablet-sized figure followed by a tablet count is a strength, not a total.
         counted_tablets = (unit == "mg" and value <= 1000 and not after.lstrip().startswith("of ")
@@ -351,7 +351,16 @@ def parse_sizes(low: str, primary_toxin: str | None = None) -> Dose | None:
             continue
         count = _qty(head.group("qty")) if head else None
         noun = _noun_unit(tail) or (_noun_unit(head) if head and "n_tablet" in head.re.groupindex else None)
-        items.append((count, noun, value, unit))
+        items.append((count, noun, value, unit, m.start(), m.end()))
+    if items and totals and primary_toxin:
+        aliases = [a for a, k in tx.TOXIN_ALIASES if k == primary_toxin and a in low]
+        positions = [low.find(a) for a in aliases if low.find(a) >= 0]
+        if positions:
+            dist = lambda span: min(min(abs(span[0] - pos), abs(span[1] - pos)) for pos in positions)
+            best_total = min(totals, key=lambda t: dist((t[2], t[3])))
+            best_item = min(items, key=lambda i: dist((i[4], i[5])))
+            if dist((best_total[2], best_total[3])) < dist((best_item[4], best_item[5])):
+                return Dose(amount=best_total[0], unit=best_total[1])
     if not items:
         if not totals:
             return None
@@ -369,7 +378,7 @@ def parse_sizes(low: str, primary_toxin: str | None = None) -> Dose | None:
     if len({(i[2], i[3]) for i in counted}) > 1 and len({i[3] for i in counted}) == 1:
         # "two 200 mg and one 800 mg": different strengths only add up as a total.
         return Dose(amount=sum(i[0] * i[2] for i in counted), unit=counted[0][3])
-    count, noun, value, unit = (counted or items)[0]
+    count, noun, value, unit, _, _ = (counted or items)[0]
     if len(counted) > 1:
         count = sum(i[0] for i in counted)
     if count is None:
@@ -381,7 +390,7 @@ def parse_sizes(low: str, primary_toxin: str | None = None) -> Dose | None:
             noun = noun or next(k[2:] for k, v in listed.groupdict().items() if k.startswith("u_") and v)
         elif apart:
             count = _qty(apart.group("qty") or apart.group("qty2"))
-    noun = noun or next((n for _, n, _, _ in items if n), None)
+    noun = noun or next((n for _, n, _, _, _, _ in items if n), None)
     return Dose(amount=count, unit=noun, size=value, size_unit=unit)
 
 
@@ -974,16 +983,17 @@ class MockTriageEngine(BaseEngine):
         es = s.is_spanish
         turn = AgentTurn()
 
+        low = text.lower()
+        unlisted = next((m for m in UNLISTED_POISON_RE.finditer(low) if not _negated(low, m.start())), None)
+
         if p.pin and s.pet is None:
-            if not (s.handoff is None and p.symptoms & tx.CRITICAL_SIGNS):
+            if not (s.handoff is None and (p.symptoms & tx.CRITICAL_SIGNS or unlisted)):
                 return self.pin_turn(s, p.pin, tools)
-            # A seizing pet never waits on a PIN reply: load the record for the vet briefing and carry on.
+            # A seizing pet or unlisted poison never waits on a PIN reply: load the record for the vet briefing and carry on.
             tools.call("lookup_pet_record", {"pin": p.pin})
 
-        low = text.lower()
         if any(not _negated(low, m.start()) for m in tx.FLAME_LILY_RE.finditer(low)):
             return self.lookalike_lily_turn(s, tools)
-        unlisted = next((m for m in UNLISTED_POISON_RE.finditer(low) if not _negated(low, m.start())), None)
         if unlisted and s.handoff is None:
             return self.unlisted_poison_turn(s, tools, unlisted.group(0))
 
@@ -1008,7 +1018,14 @@ class MockTriageEngine(BaseEngine):
         # An 800 mg strength belongs to that drug: "actually it was Tylenol" starts over.
         if previous and sl.toxin and tx.TOXINS[previous].compound != tx.TOXINS[sl.toxin].compound:
             sl.size, sl.size_unit, sl.at_least = None, None, False
-        self.note_amount(s, p)
+        # Do not let an additive secondary lower-risk toxin overwrite the already-captured primary toxin dose.
+        secondary_only = (
+            previous is not None and previous == sl.toxin and bool(p.other_toxins)
+            and sl.toxin not in p.other_toxins and not p.correction
+            and sl.amount is not None
+        )
+        if not secondary_only:
+            self.note_amount(s, p)
         # "How much?" "Three." A bare number answers the amount question once the weight is known.
         if sl.amount is None and sl.toxin and sl.weight_kg and (bare := BARE_QTY_RE.match(low)):
             sl.amount = _qty(bare.group("qty"))
@@ -1781,8 +1798,9 @@ def _state_for_llm(s: CallSession) -> str:
 
 
 _UNSCHEDULED_CALLBACK_RE = re.compile(
-    r"[^.!?]*\b(?:(?:on[- ]call\s+)?vet(?:erinarian)?\s+(?:should|will|is going to)\s+call\s+you\s+back|"
-    r"call\s+you\s+back\s+within\s+\d+\s+minutes?|"
+    r"[^.!?]*\b(?:(?:on[- ]call\s+)?vet(?:erinarian)?\s+(?:should|will|is going to)\s+(?:call\s+you\s+back|reach\s+out|contact\s+you|call\s+you)|"
+    r"call\s+you\s+back\s+(?:in|within)\s+\d+\s+minutes?|"
+    r"expect\s+a\s+call\s+from\s+[^.!?]{0,50}\b(?:in|within)\s+\d+\s+minutes?|"
     r"veterinario\s+de\s+guardia\s+le\s+llamar[aá]\s+en\s+\d+\s+minutos?|"
     r"le\s+llamar[aá]\s+(?:de\s+vuelta\s+)?en\s+\d+\s+minutos?)[^.!?]*[.!?]?",
     re.IGNORECASE,
