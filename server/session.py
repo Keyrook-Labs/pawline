@@ -76,6 +76,7 @@ class Slots:
     parts: list[str] = field(default_factory=list)  # plant exposure routes: petal, pollen, vase water...
     plants: list[str] = field(default_factory=list)  # every "lily" still standing after corrections
     other_toxin: str | None = None  # the non-plant exposure; ``toxin`` is whichever of these is scored
+    other_toxins: list[str] = field(default_factory=list)  # all non-plant exposures named on this call (mixed ingestion)
 
     def minutes_since(self, now: float) -> float | None:
         if self.minutes_ago is None or self.reported_at is None:

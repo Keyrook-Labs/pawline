@@ -12,7 +12,7 @@ import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Any, Callable, Literal
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from . import __version__, reference
 from . import directory as clinics_dir
 from . import handoff as transfer
-from .audit import build_audit
+from .audit import PUBLIC_ADDRESSES, build_audit, entered_pins, owner_names, redact
 from .config import Settings, load_settings
 from .db import Database
 from .llm import AgentTurn, BaseEngine, make_engine
@@ -81,6 +81,19 @@ class SessionRegistry:
         return self._items.pop(sid, None) is not None
 
 
+def _mask_live_snapshot(session: CallSession, snap: dict[str, Any]) -> dict[str, Any]:
+    """Strip raw caller PII / Twilio CallSids / partial PIN digits from live console snapshots on real PSTN calls."""
+    if snap.get("mode") != "twilio":
+        return snap
+    pin_len = len(str((snap.get("pin") or {}).get("buffer") or ""))
+    public = PUBLIC_ADDRESSES | {c.get("address") for c in session.clinics if c.get("address")}
+    public |= {r["data"].get("erClinicAddress") for r in session.revisions if r["data"].get("erClinicAddress")}
+    masked = redact(snap, entered_pins(session), names=owner_names(session), public=public, ids=(session.session_id,))
+    if isinstance(masked.get("pin"), dict):
+        masked["pin"] = {**masked["pin"], "buffer": "•" * pin_len}
+    return masked
+
+
 class ConsoleHub:
     """Fan-out of session snapshots to console WebSockets (per session + the `live` operator feed)."""
 
@@ -103,7 +116,8 @@ class ConsoleHub:
             targets += list(self.subs.get("pstn", set()))
         if not targets:
             return
-        payload = json.dumps({"type": "snapshot", "session": session.snapshot(self.clock())}, default=str)
+        snap = _mask_live_snapshot(session, session.snapshot(self.clock()))
+        payload = json.dumps({"type": "snapshot", "session": snap}, default=str)
         for ws in targets:
             try:
                 await ws.send_text(payload)
@@ -255,7 +269,8 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
             except json.JSONDecodeError:
                 handoff = None
         case = stored_case(str((handoff or {}).get("caseId") or ""))
-        sess = registry.get(str((handoff or {}).get("sessionId") or params.get("CallSid") or ""))
+        sess = (registry.get(str((handoff or {}).get("sessionId") or ""))
+                or registry.get(str(params.get("CallSid") or "")))
         token = None
         if sess is not None and handoff and sess.handoff:
             token = sess.handoff_token
@@ -444,7 +459,11 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
             else:
                 current = registry.latest() if session_id == "live" else registry.get(session_id)
             if current is not None:
-                await ws.send_text(json.dumps({"type": "snapshot", "session": current.snapshot(clock())}, default=str))
+                authed = bool(settings.console_api_key and console_key_ok(key))
+                snap = current.snapshot(clock())
+                if not authed:
+                    snap = _mask_live_snapshot(current, snap)
+                await ws.send_text(json.dumps({"type": "snapshot", "session": snap}, default=str))
             else:
                 await ws.send_text(json.dumps({"type": "waiting", "sessionId": session_id}))
             while True:
@@ -546,14 +565,27 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
     def readable_session(session_id: str, request: Request) -> CallSession:
         if needs_key(session_id) and not console_key_ok(request.headers.get("x-console-api-key")):
             raise HTTPException(status_code=401, detail="console API key required")
-        s = registry.latest() if session_id == "live" else registry.get(session_id)
+        if session_id == "pstn":
+            latest = registry.latest()
+            s = latest if latest and latest.mode == "twilio" else None
+        elif session_id == "live":
+            s = registry.latest()
+        else:
+            s = registry.get(session_id)
+            if s is None and session_id.startswith("••••") and len(session_id) == 8:
+                latest = registry.latest()
+                if latest and latest.mode == "twilio" and latest.session_id.endswith(session_id[4:]):
+                    s = latest
         if s is None:
             raise HTTPException(status_code=404, detail="session not found")
         return s
 
     @app.get("/api/sessions/{session_id}")
     def get_session(session_id: str, request: Request) -> dict:
-        return readable_session(session_id, request).snapshot(clock())
+        s = readable_session(session_id, request)
+        authed = bool(settings.console_api_key and console_key_ok(request.headers.get("x-console-api-key")))
+        snap = s.snapshot(clock())
+        return snap if authed else _mask_live_snapshot(s, snap)
 
     @app.get("/api/sessions/{session_id}/audit")
     def audit_log(session_id: str, request: Request) -> Response:

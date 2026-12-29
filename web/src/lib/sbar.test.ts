@@ -183,7 +183,7 @@ describe("SBAR · safety flags and edge cases", () => {
 
   it("home-care tiers never claim the owner is on the way", () => {
     const at = (tier: CaseData["tier"]) => lines(buildSbar({ ...SINGLE, caseData: { ...REV1_CASE, tier } })!, "R").at(-1);
-    expect(at("VET_CALLBACK")).toBe("On-call vet to call the owner back within 30 minutes");
+    expect(at("VET_CALLBACK")).toBe("Owner advised to call regular vet today or ASPCA Poison Control (888-426-4435)");
     expect(at("SAFE_MONITOR")).toBe("Monitor at home; vet callback if signs appear");
   });
 

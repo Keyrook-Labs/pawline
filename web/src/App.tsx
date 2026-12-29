@@ -105,8 +105,8 @@ export default function App() {
   // WebAudio foley is armed only by a trusted user gesture; autoplayed demos stay silent until one.
   useEffect(() => armOnGesture(window, foley.current), []);
 
-  // Once the vet accepts, the owner is talking to the vet: the browser line stops the agent's audio.
-  const vetConnected = !!snap?.handoff && transferPhase(snap.handoff.status) === "connected";
+  // Once the vet presses 1 to bridge (or bridge is confirmed), the browser line stops the agent's audio.
+  const vetConnected = !!snap?.handoff && (transferPhase(snap.handoff.status) === "accepted" || transferPhase(snap.handoff.status) === "connected");
   useEffect(() => {
     // Simulator line only (it alone has a relay): a WebRTC caller is still on the call, now with the vet.
     if (!vetConnected || lineRef.current !== "live" || !relay.current) return;

@@ -29,6 +29,7 @@ SID_KEYS = {"callsid", "sessionid", "parentcallsid", "dialcallsid", "streamsid",
 ADDRESS_KEYS = {"address", "erclinicaddress", "street", "city", "zip", "zipcode", "postalcode", "callercity",
                 "callerstate", "callerzip", "fromcity", "fromstate", "fromzip", "tocity", "tostate", "tozip"}
 PUBLIC_ADDRESSES = frozenset(c["address"] for c in SEED_CLINICS)
+PUBLIC_HOTLINES = ("888-426-4435", "1-888-426-4435")
 ACUITY = {"CRITICAL_ER": "RED", "URGENT_ER": "AMBER", "VET_CALLBACK": "AMBER", "SAFE_MONITOR": "GREEN"}
 
 # Characters nobody sees: Unicode format (Cf) and default-ignorable code points, plus non-whitespace controls.
@@ -83,7 +84,10 @@ ADDRESS_RE = re.compile(
     r"|(?i:\b(?:calle|avenida|av\.|carrera|paseo)\s+(?:[\wÀ-ÿ'.-]+\s+){0,4}?(?:n[uú]mero\s+|no\.\s*|#\s*)?\d{1,6}\b)"
     r"|\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b"
 )
-NAME_INTRO_RE = re.compile(r"(?i:\b(?:my name is|my name's|me llamo|mi nombre es))\s+([^\W\d_][\w'’-]+(?:\s+[A-ZÀ-Þ][\w'’-]+){0,2})")
+NAME_INTRO_RE = re.compile(
+    r"(?i:\b(?:my name is|my name's|me llamo|mi nombre es))\s+([^\W\d_][\w'’-]+(?:\s+[A-ZÀ-Þ][\w'’-]+){0,2})"
+    r"|(?i:\b(?:this is|i'?m|i am|call me|soy))\s+([A-ZÀ-Þ][\w'’-]+\s+[A-ZÀ-Þ][\w'’-]+)"
+)
 
 
 def _iso(at: float) -> str:
@@ -134,7 +138,15 @@ def _mask(text: str, pins: set[str], glued: bool, names: list[re.Pattern[str]], 
     text = EMAIL_RE.sub(f"{MASK}@{MASK}", text)
     text = _mask_addresses(text, public)
     # Phones first: a PIN pass could otherwise break a number apart and leave the rest of it in the file.
+    # Preserve public emergency hotlines (e.g. ASPCA Animal Poison Control 888-426-4435).
+    hotlines: list[str] = []
+    for num in PUBLIC_HOTLINES:
+        if num in text:
+            text = text.replace(num, chr(0xE100 + len(hotlines)))
+            hotlines.append(num)
     text = (GLUED_PHONE_RE if glued else PHONE_RE).sub(lambda m: f"{MASK} {m.group()[-4:]}", text)
+    for i, num in enumerate(hotlines):
+        text = text.replace(chr(0xE100 + i), num)
     text = (GLUED_SPOKEN_PIN_RE if glued else SPOKEN_PIN_RE).sub(lambda m: m.group(1) + MASK, text)
     for pin in pins:
         digits = _SEP.join(pin)
@@ -191,7 +203,9 @@ def owner_names(s: CallSession, on_file: Iterable[str] = ()) -> set[str]:
     names |= set(on_file)
     for entry in s.transcript:
         if entry["role"] == "caller":
-            names |= set(NAME_INTRO_RE.findall(entry["text"]))
+            for m in NAME_INTRO_RE.finditer(entry["text"]):
+                if found := (m.group(1) or m.group(2)):
+                    names.add(found)
     return {n for n in names if n}
 
 

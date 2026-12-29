@@ -19,8 +19,8 @@ _DIAL_FAILURES = {"busy": "busy", "no-answer": "no_answer", "failed": "failed", 
 
 _LOG = {
     "whispering": "ER vet answered and is hearing the Rev {revision} briefing",
-    "vet_accepted": "ER vet pressed 1: accepted and connected (Rev {revision})",
-    "completed": "Transfer completed: the owner spoke with the ER vet",
+    "vet_accepted": "ER vet pressed 1: accepted, bridging to owner (Rev {revision})",
+    "completed": "Transfer completed: bridge confirmed, owner spoke with the ER vet",
     "vet_declined": "ER vet declined the transfer",
     "no_answer": "ER vet did not accept: no answer",
     "busy": "ER vet line was busy",

@@ -45,7 +45,7 @@ const eventTime = (at: number) =>
 
 function TransferFlow({ handoff, mode, onVet, busy }: { handoff: Handoff | null; mode?: string; onVet?: (a: VetAction) => void; busy?: boolean }) {
   const phase = handoff ? transferPhase(handoff.status) : null;
-  const answered = !!handoff?.events?.some((e) => e.status === "whispering") || phase === "connected";
+  const answered = !!handoff?.events?.some((e) => e.status === "whispering") || phase === "accepted" || phase === "connected";
   const controls = onVet ? vetControls(mode, handoff) : [];
   return (
     <>
@@ -53,7 +53,7 @@ function TransferFlow({ handoff, mode, onVet, busy }: { handoff: Handoff | null;
       {handoff && (
         <div className={`transfer-state transfer-${phase}`}>
           <p className="transfer-state-label">{transferLabel(handoff)}</p>
-          {phase === "connected" && handoff.acceptedRevision != null && (
+          {(phase === "accepted" || phase === "connected") && handoff.acceptedRevision != null && (
             <p className="transfer-state-note">
               Accepted Rev {handoff.acceptedRevision}
               {handoff.revisionMatched ? " · matches the case on screen" : " · the case changed after the briefing"}
@@ -185,8 +185,14 @@ export function SmsHandoff({ sms, handoff, sbar = null, onPrint = () => window.p
         <div className="section-head handoff-head">
           <h2>Vet ER handoff</h2>
           {handoff ? (
-            <span className={`soft-pill tone-${transferPhase(handoff.status) === "connected" ? "safe" : "critical"}`}>
-              {transferPhase(handoff.status) === "connected" ? "Vet accepted" : transferPhase(handoff.status) === "failed" ? "Not connected" : "Bridging"}
+            <span className={`soft-pill tone-${transferPhase(handoff.status) === "connected" ? "safe" : transferPhase(handoff.status) === "accepted" ? "warn" : "critical"}`}>
+              {transferPhase(handoff.status) === "connected"
+                ? "Bridge confirmed"
+                : transferPhase(handoff.status) === "accepted"
+                  ? "Vet accepted · bridging"
+                  : transferPhase(handoff.status) === "failed"
+                    ? "Not connected"
+                    : "Bridging"}
             </span>
           ) : (
             <span className="section-sub">SBAR · press-1 transfer</span>

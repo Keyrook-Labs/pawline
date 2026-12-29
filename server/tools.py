@@ -246,7 +246,8 @@ class ToolRunner:
         result = tx.assess(
             toxin, species, None if weight_kg is None else float(weight_kg),
             None if amount is None else float(amount), unit,
-            minutes, symptoms, parts=parts, also=[k for k in (*plants, s.slots.other_toxin) if k],
+            minutes, symptoms, parts=parts,
+            also=[k for k in (*plants, *s.slots.other_toxins, s.slots.other_toxin) if k],
             size=size, size_unit=size_unit,
         )
         # Keep session slots in sync with what was actually assessed.

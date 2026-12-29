@@ -1774,14 +1774,17 @@ def test_browser_calls_leave_the_live_operator_feed_to_phone_calls(tmp_path, clo
             phone.send_json(setup_frame("CA-phone"))
             collect(phone)
             with c.websocket_connect("/ws/console/live") as operator:
-                assert operator.receive_json()["session"]["sessionId"] == "CA-phone"
+                live_snap = operator.receive_json()["session"]
+                assert live_snap["mode"] == "twilio" and live_snap["sessionId"].startswith("••••")
                 with c.websocket_connect("/ws/relay?sim=1") as browser:
                     browser.send_json(setup_frame("SIM-visitor"))
                     collect(browser)
                     say(browser, "My dog ate a bar of milk chocolate")
                 say(phone, "My cat chewed a peace lily leaf")
-                assert operator.receive_json()["session"]["sessionId"] == "CA-phone"
-            assert c.get("/api/sessions/live").json()["sessionId"] == "CA-phone"
+                next_snap = operator.receive_json()["session"]
+                assert next_snap["mode"] == "twilio" and next_snap["sessionId"].startswith("••••")
+            live_rest = c.get("/api/sessions/live").json()
+            assert live_rest["mode"] == "twilio" and live_rest["sessionId"].startswith("••••")
             assert c.get("/api/sessions/SIM-visitor").status_code == 200  # the visitor keeps its own feed
 
 
@@ -2346,7 +2349,8 @@ def test_the_live_phone_feed_never_shows_the_simulator(client):
         talk(client, "SIM-not-a-phone", "My 10 kg dog ate a bar of milk chocolate")
         phone_call(client, "My 10 kg dog ate a bar of milk chocolate")
         first = watcher.receive_json()["session"]
-        assert first["sessionId"] == PHONE_SID and first["mode"] == "twilio"
+        assert first["sessionId"] == f"••••{PHONE_SID[-4:]}" and first["mode"] == "twilio"
+        assert PHONE_SID not in json.dumps(first)
 
 
 def test_the_live_phone_feed_does_not_replay_a_finished_call(client):
@@ -2511,3 +2515,85 @@ def test_unresponsive_and_bleeding_phrasings(tmp_path, clock, line, sign):
 def test_mild_movement_remarks_do_not_transfer(tmp_path, clock, line):
     s, turn = engine_case(tmp_path, clock, "My dog ate dark chocolate. " + line)
     assert not turn.ends
+
+
+# =============================================================== v2.6.1 Codex adversarial closures
+
+def test_active_seizure_double_negation_and_rejected_weight_transfer_immediately(tmp_path, clock):
+    s1, turn1 = engine_case(tmp_path, clock, "My dog hasn't stopped seizing")
+    assert turn1.ends and "seizure" in s1.slots.symptoms and s1.handoff is not None
+
+    s2, turn2 = engine_case(tmp_path, clock, "My 200 kg dog ate ibuprofen and is having a seizure")
+    assert turn2.ends and "seizure" in s2.slots.symptoms and s2.handoff is not None
+
+
+def test_mixed_exposure_scores_highest_risk_toxin_and_never_reassures_home_care(tmp_path, clock):
+    s, turn = engine_case(tmp_path, clock, "My 10 kg dog ate three 800 mg ibuprofen tablets and some milk chocolate")
+    assert s.case is not None
+    assert s.case["toxin"] == "ibuprofen"
+    assert s.case["doseMgKg"] == 240.0
+    assert s.case["tier"] == "CRITICAL_ER"
+    assert "milk chocolate" in (s.case.get("alsoReported") or [])
+    assert turn.ends
+
+    # Even a low-dose mixed non-plant ingestion must not reassure monitor-at-home.
+    s_low, _ = engine_case(tmp_path, clock, "My 30 kg dog ate one 200 mg ibuprofen tablet and a tiny piece of milk chocolate")
+    assert s_low.case is not None
+    assert s_low.case["tier"] != "SAFE_MONITOR"
+    assert "milk chocolate" in (s_low.case.get("alsoReported") or [])
+
+
+def test_split_strength_per_tablet_and_verified_pet_spoken_weight_correction(tmp_path, clock):
+    # "Three ibuprofen tablets. The label says 800 mg per tablet" => 240 mg/kg, not 80!
+    s, _ = engine_case(tmp_path, clock, "My 10 kg dog ate three ibuprofen tablets. The label says 800 mg per tablet")
+    assert s.case is not None and s.case["totalMg"] == 2400 and s.case["doseMgKg"] == 240.0
+
+    # Verified pet's spoken weight correction overrides stale chart weight.
+    s_pin, turn_pin = engine_case(
+        tmp_path, clock,
+        f"PIN {BISCUIT_PIN}",
+        "Actually he lost weight and is only 4 kg now. He ate four 200 mg ibuprofen tablets",
+    )
+    assert s_pin.pet is not None and s_pin.case is not None
+    assert s_pin.case["weightKg"] == 4.0
+    assert s_pin.case["doseMgKg"] == 200.0
+    assert s_pin.case["tier"] == "CRITICAL_ER" and turn_pin.ends
+
+
+def test_vet_callback_never_promises_unscheduled_30_min_callback_and_rat_poison_escalates(tmp_path, clock):
+    # Mild dark chocolate VET_CALLBACK (34.2 mg/kg) must direct caller to regular vet / ASPCA, never promise a 30-min callback.
+    s_cb, turn_cb = engine_case(tmp_path, clock, "My 10 kg dog ate one bar of 70% dark chocolate")
+    assert s_cb.case is not None and s_cb.case["tier"] == "VET_CALLBACK"
+    assert "within 30 minutes" not in turn_cb.text.lower() and "en 30 minutos" not in turn_cb.text.lower()
+    assert "888-426-4435" in turn_cb.text
+
+    # Unlisted high-risk poison ("rat poison") escalates immediately instead of looping.
+    s_rat, turn_rat = engine_case(tmp_path, clock, "My 10 kg dog ate rat poison")
+    assert turn_rat.ends and s_rat.handoff is not None
+    assert "rat poison" in turn_rat.text.lower() and "what did your pet eat" not in turn_rat.text.lower()
+
+
+def test_dial_bridged_false_after_press_1_marks_transfer_failed(vet_client):
+    call = transferred_call(vet_client)
+    vet_presses(vet_client, call, "1")
+    assert status_of(vet_client) == "vet_accepted"
+    snap = vet_client.get(f"/api/sessions/{PHONE_SID}").json()
+    assert not any("accepted and connected" in t["text"].lower() for t in snap["transcript"])
+    x = vet_client.post(call["dial"], data={"DialCallStatus": "completed", "DialBridged": "false"}).text
+    assert "couldn't connect" in x.lower()
+    assert status_of(vet_client) == "failed"
+
+
+def test_unverified_caller_name_redacted_in_audit_and_live_feed_masked_without_key(vet_client):
+    phone_call(vet_client, "Hi, this is Jane Doe. My 10 kg dog ate a bar of milk chocolate.")
+    raw_audit = vet_client.get(f"/api/sessions/{PHONE_SID}/audit").text
+    assert "Jane" not in raw_audit and "Doe" not in raw_audit
+    assert PHONE_SID not in raw_audit
+
+    # Default unauthenticated REST snapshot and live WS snapshot mask CallSid and caller phone/name.
+    snap = vet_client.get(f"/api/sessions/{PHONE_SID}").json()
+    snap_raw = json.dumps(snap)
+    assert PHONE_SID not in snap_raw and CALLER not in snap_raw and "Jane" not in snap_raw
+    assert snap["sessionId"] == f"••••{PHONE_SID[-4:]}"
+    # Masked sessionId can still download the redacted audit log!
+    assert vet_client.get(f"/api/sessions/{snap['sessionId']}/audit").status_code == 200

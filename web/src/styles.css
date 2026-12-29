@@ -2337,6 +2337,11 @@ del.rolled {
   color: #7c4a07;
 }
 
+.transfer-accepted {
+  background: #e9f3ee;
+  color: #1f5c47;
+}
+
 .transfer-connected {
   background: #e7f4ed;
   color: #155c41;
@@ -2355,7 +2360,8 @@ del.rolled {
   background: currentColor;
 }
 
-.transfer-bridging .transfer-dot {
+.transfer-bridging .transfer-dot,
+.transfer-accepted .transfer-dot {
   animation: transfer-pulse 1.2s ease-in-out infinite;
 }
 

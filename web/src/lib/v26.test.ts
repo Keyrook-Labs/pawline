@@ -34,15 +34,17 @@ describe("press-1 transfer states", () => {
   it("labels each stage the way the console shows it", () => {
     expect(transferLabel(HANDOFF)).toBe("Bridging (Whispering Rev 2 to Vet)");
     expect(transferLabel(withStatus("whispering"))).toBe("Bridging (Whispering Rev 2 to Vet)");
-    expect(transferLabel(withStatus("vet_accepted"))).toBe("Vet Pressed 1 · Accepted & Connected");
+    expect(transferLabel(withStatus("vet_accepted"))).toBe("Vet Pressed 1 · Bridging to Owner");
     expect(transferLabel(withStatus("completed"))).toContain("Transfer completed");
     expect(transferLabel(withStatus("no_answer"))).toBe("No answer from the vet · owner sent to nearest ER");
     expect(transferLabel({ status: "bridging", revision: null })).toBe("Bridging (Whispering red flag to Vet)");
     expect(lineText(HANDOFF)).toBe("Bridging to ER vet");
-    expect(["bridging", "vet_accepted", "completed", "no_answer"].map((status) => lineDot({ status }))).toEqual([
-      "connecting", "live", "ended", "handoff",
+    expect(["bridging", "vet_accepted", "connected", "completed", "no_answer"].map((status) => lineDot({ status }))).toEqual([
+      "connecting", "connecting", "live", "ended", "handoff",
     ]);
-    expect(lineText(withStatus("vet_accepted"))).toBe("Vet connected");
+    expect(lineText(withStatus("vet_accepted"))).toBe("Vet accepted · bridging");
+    expect(transferPhase("vet_accepted")).toBe("accepted");
+    expect(transferPhase("completed")).toBe("connected");
     expect(transferPhase("vet_declined")).toBe("failed");
   });
 
@@ -55,7 +57,7 @@ describe("press-1 transfer states", () => {
     expect(bar("sim")).toContain("Bridging (Whispering Rev 2 to Vet)");
     expect(bar("sim")).toContain("Vet presses 1");
     expect(bar("twilio")).not.toContain("<button");
-    expect(bar("twilio", "vet_accepted")).toContain("Vet Pressed 1 · Accepted &amp; Connected");
+    expect(bar("twilio", "vet_accepted")).toContain("Vet Pressed 1 · Bridging to Owner");
     expect(html(createElement(TransferBar, { handoff: null, mode: "sim", onVet: noop }))).toBe("");
   });
 

@@ -6,13 +6,15 @@
  */
 import type { Handoff } from "./types";
 
-export type TransferPhase = "bridging" | "connected" | "failed";
+export type TransferPhase = "bridging" | "accepted" | "connected" | "failed";
 
-const CONNECTED = new Set(["vet_accepted", "connected", "completed"]);
+const ACCEPTED = new Set(["vet_accepted"]);
+const CONNECTED = new Set(["connected", "completed"]);
 const FAILED = new Set(["vet_declined", "no_answer", "busy", "failed", "canceled"]);
 
 export function transferPhase(status: string | null | undefined): TransferPhase {
   if (status && CONNECTED.has(status)) return "connected";
+  if (status && ACCEPTED.has(status)) return "accepted";
   if (status && FAILED.has(status)) return "failed";
   return "bridging";
 }
@@ -29,8 +31,9 @@ const FAILURE_LABEL: Record<string, string> = {
 export function transferLabel(h: Pick<Handoff, "status" | "revision">): string {
   const phase = transferPhase(h.status);
   if (phase === "failed") return `${FAILURE_LABEL[h.status] ?? "Not connected"} · owner sent to nearest ER`;
-  if (h.status === "completed") return "Transfer completed · vet spoke with owner";
-  if (phase === "connected") return "Vet Pressed 1 · Accepted & Connected";
+  if (h.status === "completed") return "Transfer completed · bridge confirmed";
+  if (phase === "connected") return "Bridge confirmed · vet connected";
+  if (phase === "accepted") return "Vet Pressed 1 · Bridging to Owner";
   return `Bridging (Whispering ${h.revision ? `Rev ${h.revision}` : "red flag"} to Vet)`;
 }
 
@@ -40,10 +43,11 @@ export function lineText(h: Pick<Handoff, "status"> | null | undefined): string 
   const phase = transferPhase(h.status);
   if (h.status === "completed") return "Transfer completed";
   if (phase === "connected") return "Vet connected";
+  if (phase === "accepted") return "Vet accepted · bridging";
   return phase === "failed" ? "Vet not connected" : "Bridging to ER vet";
 }
 
-/** The caller line's status dot: amber while ringing, green once the vet is on, red if nobody came. */
+/** The caller line's status dot: amber while ringing/connecting, green once bridge confirmed, red if nobody came. */
 export function lineDot(h: Pick<Handoff, "status">): "connecting" | "live" | "handoff" | "ended" {
   if (h.status === "completed") return "ended";
   const phase = transferPhase(h.status);

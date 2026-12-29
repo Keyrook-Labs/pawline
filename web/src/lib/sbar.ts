@@ -121,7 +121,7 @@ const DEFAULT_SOURCE = "Source: published veterinary toxicology reference values
 
 /** What happens next when there is no warm transfer. */
 function followUp(tier: Tier, directory: string): string {
-  if (tier === "VET_CALLBACK") return "On-call vet to call the owner back within 30 minutes";
+  if (tier === "VET_CALLBACK") return "Owner advised to call regular vet today or ASPCA Poison Control (888-426-4435)";
   if (tier === "SAFE_MONITOR") return "Monitor at home; vet callback if signs appear";
   if (directory === "none") return "Owner directed to the nearest 24-hour ER and ASPCA Poison Control";
   if (directory === "verified") return "Owner en route; call ahead, no bay is reserved";
@@ -306,10 +306,12 @@ export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, 
     const phase = transferPhase(handoff.status);
     transfer =
       phase === "connected"
-        ? `Warm transfer: ${dvm} pressed 1 and accepted${handoff.status === "completed" ? "; spoke with the owner" : ""}`
-        : phase === "failed"
-          ? `Warm transfer to ${dvm} not connected; owner directed to the nearest 24-hour ER`
-          : `Warm transfer to ${dvm}; whisper briefing plays before the owner is bridged`;
+        ? `Warm transfer: ${dvm} pressed 1 and connected${handoff.status === "completed" ? "; spoke with the owner" : ""}`
+        : phase === "accepted"
+          ? `Warm transfer: ${dvm} pressed 1 and accepted (awaiting bridge confirmation)`
+          : phase === "failed"
+            ? `Warm transfer to ${dvm} not connected; owner directed to the nearest 24-hour ER`
+            : `Warm transfer to ${dvm}; whisper briefing plays before the owner is bridged`;
   } else {
     transfer = followUp(c.tier, directory);
   }

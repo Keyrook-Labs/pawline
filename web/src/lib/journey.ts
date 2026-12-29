@@ -64,7 +64,16 @@ export function journeySteps(input: JourneyInput): JourneyStep[] {
   if (handoff) {
     const phase = transferPhase(handoff.status);
     last = phase === "connected" ? "done" : phase === "failed" ? "failed" : "current";
-    lastDetail = handoff.status === "completed" ? "Completed" : phase === "connected" ? "Vet accepted" : phase === "failed" ? "Not connected" : "Bridging";
+    lastDetail =
+      handoff.status === "completed"
+        ? "Completed"
+        : phase === "connected"
+          ? "Connected"
+          : phase === "accepted"
+            ? "Vet accepted"
+            : phase === "failed"
+              ? "Not connected"
+              : "Bridging";
   } else if (evaluated && !needsEr) {
     last = "skipped";
     lastDetail = "No ER visit";

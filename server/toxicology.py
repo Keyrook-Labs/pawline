@@ -422,8 +422,51 @@ NO_EMESIS_SIGNS = {"seizure", "collapse", "unconscious", "difficulty breathing",
                    "cyanosis", "bloated abdomen"}
 
 
+# Non-plant toxin priority when a caller reports a mixed ingestion (highest clinical risk first).
+_NON_PLANT_PRIORITY: tuple[str, ...] = (
+    "xylitol",
+    "acetaminophen",
+    "ibuprofen",
+    "grapes_raisins",
+    "baking_chocolate",
+    "dark_chocolate",
+    "milk_chocolate",
+)
+
+
+def find_all_other_toxins(text: str) -> list[str]:
+    """Return all non-plant toxins named in ``text`` (skipping denied aliases), ordered highest clinical risk first."""
+    low = PET_NAMED_LILY_RE.sub(r"\1 \2", text.lower())
+    low = FLAME_LILY_RE.sub(" ", low)
+    for _, pattern in PLANT_PATTERNS:
+        low = pattern.sub(lambda m: " " * len(m.group()), low)
+    matched: list[str] = []
+    for alias, key in TOXIN_ALIASES:
+        if alias == "gum":
+            for m in GUM_RE.finditer(low):
+                if not DENIED_RE.search(low[: m.start()]):
+                    matched.append(key)
+            low = GUM_RE.sub(lambda m: " " * len(m.group()), low)
+        else:
+            start = 0
+            found_any = False
+            while True:
+                idx = low.find(alias, start)
+                if idx == -1:
+                    break
+                found_any = True
+                if not DENIED_RE.search(low[:idx]):
+                    matched.append(key)
+                start = idx + len(alias)
+            if found_any:
+                low = low.replace(alias, " " * len(alias))
+    unique = list(dict.fromkeys(matched))
+    order = {k: i for i, k in enumerate(_NON_PLANT_PRIORITY)}
+    return sorted(unique, key=lambda k: order.get(k, len(order)))
+
+
 def find_toxins(text: str) -> tuple[list[str], list[str], str | None]:
-    """(plants named, plants denied, the non-plant toxin named)."""
+    """(plants named, plants denied, highest-risk non-plant toxin named)."""
     low = PET_NAMED_LILY_RE.sub(r"\1 \2", text.lower())
     low = FLAME_LILY_RE.sub(" ", low)
     named: list[str] = []
@@ -432,7 +475,8 @@ def find_toxins(text: str) -> tuple[list[str], list[str], str | None]:
         for m in pattern.finditer(low):
             (denied if DENIED_RE.search(low[: m.start()]) else named).append(key)
         low = pattern.sub(lambda m: " " * len(m.group()), low)
-    other = next((k for alias, k in TOXIN_ALIASES if (GUM_RE.search(low) if alias == "gum" else alias in low)), None)
+    others = find_all_other_toxins(text)
+    other = others[0] if others else None
     return list(dict.fromkeys(named)), list(dict.fromkeys(denied)), other
 
 
@@ -730,7 +774,9 @@ def assess(
     dose_tier = band.tier
     floor = symptom_floor(symptoms)
     also_tier = max_tier(Tier.SAFE_MONITOR, *(TOXINS[k].bands[sp][0].tier for k in also if is_plant(k)))
-    tier = max_tier(dose_tier, floor, also_tier)
+    # Mixed non-plant exposures (e.g. ibuprofen + milk chocolate) can never safely reassure "monitor at home".
+    mixed_floor = Tier.URGENT_ER if any(not is_plant(k) for k in also) else Tier.SAFE_MONITOR
+    tier = max_tier(dose_tier, floor, also_tier, mixed_floor)
     escalated_by_symptoms = TIER_RANK[floor] > TIER_RANK[dose_tier]
 
     next_threshold = None if dose is None else next((b.start for b in bands if b.start > round(dose, 1)), None)

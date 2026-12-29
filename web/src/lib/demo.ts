@@ -194,7 +194,10 @@ export async function runDemoReplay(
   if (d.handoffStatus() === null) return "failed";
   if (!(await pause(t.whisperMs))) return "cancelled";
   d.vetAccepts();
-  const accepted = () => transferPhase(d.handoffStatus()) === "connected";
+  const accepted = () => {
+    const p = transferPhase(d.handoffStatus());
+    return p === "accepted" || p === "connected";
+  };
   if (!(await waitFor(accepted, t.acceptLimitMs))) return "cancelled";
   return d.revision() >= 2 && accepted() ? "complete" : "failed";
 }
