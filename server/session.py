@@ -8,6 +8,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from .telemetry import VoiceTelemetry
+
 MAX_FRAMES = 120
 SIM_PREFIX = "SIM-"
 
@@ -125,6 +127,7 @@ class CallSession:
     frames: list[dict] = field(default_factory=list)
     frames_seen: int = 0  # includes frames trimmed from the rolling log
     history: list[dict] = field(default_factory=list)  # LLM-facing chat history
+    voice_telemetry: VoiceTelemetry = field(default_factory=VoiceTelemetry)
     _seq: int = 0
 
     # ---- identity -----------------------------------------------------------
@@ -250,5 +253,6 @@ class CallSession:
             "directory": self.directory_kind,
             "transcript": self.transcript,
             "tools": self.tools,
+            "voiceTelemetry": self.voice_telemetry.snapshot(),
             "frames": self.frames[-80:],
         }

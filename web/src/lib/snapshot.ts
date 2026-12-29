@@ -64,6 +64,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
     directory: s.directory === "none" || s.directory === "verified" ? s.directory : mode === "twilio" ? "none" : "demo",
     transcript,
     tools: arr(s.tools),
+    voiceTelemetry: obj(s.voiceTelemetry),
     frames: arr(s.frames),
   };
 }

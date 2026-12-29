@@ -282,8 +282,9 @@ def build_audit(s: CallSession, engine: str, now: float, owners: Iterable[str] =
             {"revision": r["revision"], "reason": r["reason"], "at": _iso(r["at"]), "diff": r["diff"], "data": r["data"]}
             for r in s.revisions
         ],
-        "transcript": [{k: t.get(k) for k in ("role", "text", "lang", "kind", "spoken", "rolledBack")}
+        "transcript": [{k: t.get(k) for k in ("id", "role", "text", "lang", "kind", "spoken", "rolledBack")}
                        for t in s.transcript],
+        "voiceTelemetry": s.voice_telemetry.snapshot(),
         "handoff": s.handoff and {k: s.handoff.get(k) for k in (
             "status", "reason", "caseId", "revision", "vetLine", "whisper", "events", "acceptedAt", "acceptedRevision",
             "revisionMatched")},

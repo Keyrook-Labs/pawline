@@ -1,7 +1,9 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-Twilio Voice AI Hackathon · Track 1: The Voice AI Agent.
+**v2.7.0** · Twilio Voice AI Hackathon · Track 1, Wave 12.
+
+[Open the 30-second judge walkthrough](JUDGE.md).
 
 ![Pawline triage console after Biscuit's barge-in: Rev 2 critical escalation, the vet pressed 1 and accepted, the labelled demo ER directory and what changed since Rev 1](docs/screenshot-console.png)
 
@@ -25,6 +27,20 @@ before any question about weight or amount.
 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
+
+## What's new in v2.7.0
+
+- **Voice Latency & Barge-In Telemetry.** Live calls and guided replays show speech TTFT, tool execution, total turn time,
+  and the latest barge-in cutover alongside the heard-only rollback count. Audit JSON includes each turn, each cutover,
+  and session p50/p95. Printed intake sheets and SBAR exports show the same percentiles.
+- **Live-call preflight.** [`GET /api/preflight`](http://localhost:8000/api/preflight) reports webhook signature mode, relay
+  route registration, browser Voice SDK, LLM, SQLite writes, SMS, and ER transfer using fixed status values.
+
+The server measures TTFT from receipt of the final caller prompt to its first outbound text frame, and total turn time
+through the last outbound action. The tool lane shows where each tool ran within that turn. Barge-in cutover starts at
+receipt of the interrupt event, which follows playback cancellation, and ends when the transcript and model history
+retain only the heard prefix. These are application-side timings. Twilio Voice Insights separately tracks telephony
+timing, including speech and TTS milestones. [ConversationRelay events](https://www.twilio.com/docs/voice/voice-insights/api/call/details-conversation-relay-events)
 
 ## What's new in v2.6
 
@@ -299,8 +315,8 @@ Five wrong PINs lock entry for 60 s (per caller number on real calls). Unverifie
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                        # 378 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 243 Vitest tests
+.venv/bin/pytest -q                                        # Backend suite
+(cd web && npm run typecheck && npm test && npm run build) # Frontend suite and build
 .venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome: replays, transfer, live watch, exports
 ```
 
@@ -313,6 +329,7 @@ Chrome.
 
 ## Docs
 
+- [30-second judge walkthrough](JUDGE.md)
 - [Architecture](docs/ARCHITECTURE.md) · [diagram](docs/architecture.svg)
 - [Deploy & Twilio setup](docs/DEPLOY_TWILIO.md)
 - [Demo script (< 3 min): live phone, press-1 transfer](docs/DEMO_SCRIPT.md)

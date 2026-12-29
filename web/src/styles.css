@@ -1329,9 +1329,95 @@ pre,
   color: var(--crit-ink);
 }
 
-/* tabs */
+/* relay timings */
+.voice-telemetry {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 6px;
+  margin-top: 10px;
+  padding: 6px 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
 
-/* Tabs on the left, the live vet transfer on the right: it adds no height. */
+.voice-telemetry-heading h2 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.voice-telemetry-heading span,
+.voice-telemetry-rollback span {
+  color: var(--ink-2);
+  font-size: 10px;
+}
+
+.voice-telemetry-metrics {
+  flex: 1 1 370px;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.5fr);
+  gap: 9px;
+  margin: 0;
+  font: 500 11px/1.25 var(--mono);
+}
+
+.voice-telemetry-metric {
+  --trace: var(--teal-2);
+  min-width: 0;
+}
+
+.voice-telemetry-metric[data-metric="toolExecMs"] { --trace: #647a86; }
+.voice-telemetry-metric[data-metric="totalTurnMs"] { --trace: #819b92; }
+.voice-telemetry-metric[data-metric="bargeInCutoverMs"] { --trace: var(--amber); }
+
+.voice-telemetry-metric dt {
+  min-height: 1.25em;
+  color: var(--ink-2);
+  font-size: 10px;
+}
+
+.voice-telemetry-metric dd {
+  margin: 1px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.voice-telemetry-metric small { font-size: 9px; }
+
+.voice-telemetry-track {
+  display: block;
+  position: relative;
+  height: 3px;
+  margin-top: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line-2);
+}
+
+.voice-telemetry-track > span {
+  position: absolute;
+  inset-block: 0;
+  min-width: 1px;
+  background: var(--trace);
+}
+
+.voice-telemetry-rollback {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.voice-telemetry-rollback strong {
+  color: var(--teal);
+  font: 600 13px var(--mono);
+}
+
+/* Tabs on the left, the live vet transfer on the right. */
 .tabs-row {
   flex: none;
   display: flex;
@@ -3037,6 +3123,11 @@ del.rolled {
   color: var(--ink-3);
 }
 
+.ip-voice-latency {
+  margin-top: 0.2em;
+  font-variant-numeric: tabular-nums;
+}
+
 /* tab 4 · audit log */
 
 .audit {
@@ -3535,6 +3626,20 @@ del.rolled {
   margin-right: 6px;
   border-radius: 50%;
   background: var(--tone);
+}
+
+@media (max-height: 850px) {
+  .workspace { padding-top: 12px; }
+  .journey { margin-bottom: 8px; }
+  .hero-head { margin-bottom: 6px; }
+  .hero-chips { margin-top: 6px; }
+  .spectrum { margin-top: 8px; }
+  .spectrum-head { margin-bottom: 4px; }
+  .ticks { margin-top: 6px; }
+  .voice-telemetry { margin-top: 5px; padding-block: 3px; }
+  .voice-telemetry-track { margin-top: 2px; }
+  .tabs-row { margin: 6px 0 8px; }
+  .section-head { margin-bottom: 8px; }
 }
 
 @media print {

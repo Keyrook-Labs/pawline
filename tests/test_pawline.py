@@ -27,6 +27,7 @@ from server.security import (
     SlidingWindowLimiter, compute_twilio_signature, same_origin, validate_twilio_signature,
 )
 from server.session import CallSession, rollback, spoken_prefix_index
+from server.telemetry import TurnTiming, percentiles
 from server.tools import ToolRunner, build_whisper
 
 AUTH = "test_auth_token_0123456789abcdef"
@@ -1689,12 +1690,203 @@ def test_reference_api_needs_no_console_key_and_opens_no_session(tmp_path, clock
     assert app.state.registry.latest() is None
 
 
-def test_server_and_web_package_are_version_2_6_0(client):
-    assert client.get("/api/health").json()["version"] == "2.6.0"
+def test_server_and_web_package_are_version_2_7_0(client):
+    assert client.get("/api/health").json()["version"] == "2.7.0"
     for name in ("package.json", "package-lock.json"):
         package = json.loads((DEMO_TS.parents[2] / name).read_text(encoding="utf-8"))
-        assert package["version"] == "2.6.0"
-        assert package.get("packages", {}).get("", package)["version"] == "2.6.0"
+        assert package["version"] == "2.7.0"
+        assert package.get("packages", {}).get("", package)["version"] == "2.7.0"
+
+
+# =============================================================== v2.7 voice telemetry and preflight
+
+@pytest.mark.parametrize("values,expected", [
+    ([], {"count": 0, "p50": None, "p95": None}),
+    ([0], {"count": 1, "p50": 0, "p95": 0}),
+    ([30, 10], {"count": 2, "p50": 20, "p95": 29}),
+    ([100, 20, 0], {"count": 3, "p50": 20, "p95": 92}),
+])
+def test_voice_latency_percentiles(values, expected):
+    assert percentiles(values) == expected
+
+
+def test_voice_turn_keeps_tool_offsets_and_spends_zero_on_no_tools():
+    turn = TurnTiming("speech", 10, lambda: 10.120)
+    turn.record_tool(10.012, 10.023)
+    turn.record_tool(10.030, 10.031)
+    turn.first_token = 92
+    assert turn.finish() == {
+        "kind": "speech", "agentEntryId": None, "firstTokenMs": 92, "speechEndToFirstTokenMs": 92,
+        "toolExecMs": 12, "totalTurnMs": 120,
+        "toolSpans": [{"offsetMs": 12, "durationMs": 11}, {"offsetMs": 30, "durationMs": 1}],
+    }
+    keypad = TurnTiming("dtmf", 10, lambda: 10.001, first_token=0.8).finish()
+    assert keypad["speechEndToFirstTokenMs"] is None and keypad["firstTokenMs"] == 0.8
+    assert keypad["toolExecMs"] == 0 and keypad["toolSpans"] == []
+
+
+@pytest.mark.parametrize("path,sid", [
+    ("/ws/relay", "CA" + "a" * 32),
+    ("/ws/relay?sim=1&demo=1", "SIM-voice-timing"),
+])
+def test_voice_telemetry_on_twilio_and_guided_replay_matches_audit(client, path, sid):
+    call = replay(client, path, sid)
+    telemetry = call["snapshot"]["voiceTelemetry"]
+    assert telemetry["scope"] == "relay"
+    assert [turn["kind"] for turn in telemetry["turns"]] == ["greeting", "dtmf", "speech", "speech"]
+    for turn in telemetry["turns"]:
+        assert 0 <= turn["firstTokenMs"] <= turn["totalTurnMs"]
+        assert turn["toolExecMs"] == pytest.approx(sum(s["durationMs"] for s in turn["toolSpans"]))
+        assert all(s["offsetMs"] + s["durationMs"] <= turn["totalTurnMs"] + 0.001 for s in turn["toolSpans"])
+        expected = turn["firstTokenMs"] if turn["kind"] == "speech" else None
+        assert turn["speechEndToFirstTokenMs"] == expected
+    assert telemetry["turns"][1]["toolSpans"] and telemetry["turns"][2]["toolSpans"]
+    assert telemetry["heardOnlyRollbackCount"] == 2
+    assert [b["agentEntryId"] for b in telemetry["bargeIns"]] == [
+        telemetry["turns"][0]["agentEntryId"], telemetry["turns"][2]["agentEntryId"],
+    ]
+    assert all(b["rolledBackChars"] > 0 and 0 <= b["bargeInCutoverMs"] < 2000 for b in telemetry["bargeIns"])
+    assert {key: data["count"] for key, data in telemetry["summary"].items()} == {
+        "speechEndToFirstTokenMs": 2, "toolExecMs": 4, "totalTurnMs": 4, "bargeInCutoverMs": 2,
+    }
+    audit = client.get(f'/api/sessions/{call["sid"]}/audit').json()
+    assert audit["voiceTelemetry"] == telemetry
+    assert all(any(t["id"] == b["agentEntryId"] and t["rolledBack"] for t in audit["transcript"])
+               for b in telemetry["bargeIns"])
+
+
+def test_cutover_is_published_after_history_rollback_and_ignores_duplicate_interrupts(tmp_path, clock, monkeypatch):
+    monotonic = FakeClock(10.0)
+    original = CallSession.apply_interrupt
+
+    def apply_interrupt(session, heard, played):
+        result = original(session, heard, played)
+        if result:
+            assert session.history[-1]["content"] == f"{heard} [caller interrupted]"
+        monotonic.advance(0.018)
+        return result
+
+    monkeypatch.setattr(CallSession, "apply_interrupt", apply_interrupt)
+    app = create_app(make_settings(tmp_path), clock=clock, timer=monotonic)
+    sid = "SIM-cutover"
+    with TestClient(app) as c, c.websocket_connect(f"/ws/console/{sid}") as console, \
+            c.websocket_connect("/ws/relay?sim=1") as ws:
+        assert console.receive_json()["type"] == "waiting"
+        ws.send_json(setup_frame(sid))
+        greeting = text_of(collect(ws))
+        assert console.receive_json()["session"]["voiceTelemetry"]["bargeIns"] == []
+        heard = greeting.split()[0]
+        interrupted = {"type": "interrupt", "utteranceUntilInterrupt": heard, "durationUntilInterruptMs": 4600}
+        ws.send_json(interrupted)
+        snap = console.receive_json()["session"]
+        telemetry = snap["voiceTelemetry"]
+        barge = telemetry["bargeIns"][0]
+        assert barge["bargeInCutoverMs"] == 18
+        assert telemetry["summary"]["bargeInCutoverMs"] == {"count": 1, "p50": 18, "p95": 18}
+        agent = next(t for t in snap["transcript"] if t["id"] == barge["agentEntryId"])
+        assert agent["spoken"] == heard and agent["interruptedAtMs"] == 4600
+        ws.send_json(interrupted)
+        assert console.receive_json()["session"]["voiceTelemetry"] == telemetry
+        ws.send_json({"type": "prompt", "voicePrompt": "partial speech", "last": False})
+        ws.send_json({"type": "prompt", "voicePrompt": "  ", "last": True})
+        ws.send_json({"type": "dtmf", "digit": "2"})
+        assert console.receive_json()["session"]["voiceTelemetry"] == telemetry
+        for digit in "40":
+            ws.send_json({"type": "dtmf", "digit": digit})
+            assert console.receive_json()["session"]["voiceTelemetry"] == telemetry
+        fully_heard = text_of(enter_pin(ws, "9"))
+        keypad = console.receive_json()["session"]["voiceTelemetry"]
+        assert keypad["turns"][-1]["kind"] == "dtmf"
+        ws.send_json({**interrupted, "utteranceUntilInterrupt": fully_heard})
+        complete = console.receive_json()["session"]["voiceTelemetry"]
+        assert complete["bargeIns"][-1]["rolledBackChars"] == 0
+        assert complete["heardOnlyRollbackCount"] == 1
+
+
+def test_preflight_demo_is_deterministic_and_write_probe_leaves_no_rows(client):
+    db = client.app.state.db
+    rows_before = [tuple(r) for r in db.conn.execute("SELECT * FROM counters")]
+    first = client.get("/api/preflight")
+    second = client.get("/api/preflight")
+    assert first.status_code == 200 and first.content == second.content
+    assert first.headers["cache-control"] == "no-store"
+    assert first.json() == {
+        "version": "2.7.0", "status": "demo", "webhookSignature": "disabled",
+        "conversationRelay": {"path": "/ws/relay", "status": "registered", "simulator": "enabled"},
+        "voiceSdk": "demo", "llm": {"requested": "mock", "active": "mock", "status": "demo"},
+        "sqlite": {"write": "ok"}, "sms": "demo", "erTransfer": "fallback",
+    }
+    assert not db.conn.in_transaction
+    assert [tuple(r) for r in db.conn.execute("SELECT * FROM counters")] == rows_before
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_preflight_reports_only_fixed_statuses_even_with_all_live_secrets(tmp_path, provider):
+    private = {
+        "twilio_account_sid": "AC" + "a" * 32, "twilio_auth_token": "authTokenFixture-DoNotEcho",
+        "twilio_api_key": "SK" + "b" * 32, "twilio_api_secret": "apiSecretFixture-DoNotEcho",
+        "twilio_twiml_app_sid": "AP" + "c" * 32, "twilio_from_number": "+12065550123",
+        "er_vet_number": "+12065550124", "openai_api_key": "openaiFixture-DoNotEcho",
+        "anthropic_api_key": "anthropicFixture-DoNotEcho", "console_api_key": "consoleFixture-DoNotEcho",
+        "public_base_url": "https://privateFixture-DoNotEcho.example",
+        "openai_model": "openai-private-model", "anthropic_model": "anthropic-private-model",
+    }
+    app = create_app(make_settings(tmp_path, validate_signature=True, llm_provider=provider, allow_simulator=False,
+                                   **private))
+    with TestClient(app) as c:
+        response = c.get("/api/preflight?token=never-echo-query", headers={"x-console-api-key": "never-echo-header"})
+        assert response.status_code == 200
+        assert response.json() == {
+            "version": "2.7.0", "status": "ready", "webhookSignature": "enforced",
+            "conversationRelay": {"path": "/ws/relay", "status": "registered", "simulator": "disabled"},
+            "voiceSdk": "configured", "llm": {"requested": provider, "active": provider, "status": "configured"},
+            "sqlite": {"write": "ok"}, "sms": "configured", "erTransfer": "configured",
+        }
+        assert all(secret not in response.text for secret in private.values())
+        assert "never-echo" not in response.text
+        assert c.post("/twiml/voice").status_code == 403
+
+
+@pytest.mark.parametrize("provider,requested", [("anthropic", "anthropic"), ("opaque-secret-value", "unsupported")])
+def test_preflight_reports_missing_credentials_and_real_sqlite_write_failure(tmp_path, provider, requested):
+    app = create_app(make_settings(tmp_path, validate_signature=True, llm_provider=provider,
+                                   twilio_account_sid="AC" + "a" * 32))
+    with TestClient(app) as c:
+        conn = app.state.db.conn
+        conn.execute("PRAGMA query_only=ON")
+        response = c.get("/api/preflight")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "degraded"
+        assert data["webhookSignature"] == "missing-auth-token"
+        assert data["llm"] == {"requested": requested, "active": "mock", "status": "fallback"}
+        assert data["voiceSdk"] == "demo" and data["sms"] == "demo"
+        assert data["sqlite"] == {"write": "failed"} and not conn.in_transaction
+        assert str(tmp_path) not in response.text and "opaque-secret-value" not in response.text
+        assert app.state.db.journal_mode() == "wal"
+        conn.execute("PRAGMA query_only=OFF")
+        assert c.get("/api/preflight").json()["sqlite"]["write"] == "ok"
+
+
+def test_preflight_checks_actual_websocket_registration(client):
+    routes = client.app.router.routes
+    relay = next(route for route in routes if getattr(route, "path", None) == "/ws/relay")
+    routes.remove(relay)
+    result = client.get("/api/preflight").json()
+    assert result["status"] == "degraded" and result["conversationRelay"]["status"] == "missing"
+
+
+def test_voice_telemetry_ui_contract_is_bound_to_snapshot_and_print_footer():
+    src = DEMO_TS.parent.parent
+    app = (src / "App.tsx").read_text()
+    strip = (src / "components/VoiceTelemetryStrip.tsx").read_text()
+    intake = (src / "components/IntakeSheet.tsx").read_text()
+    css = (src / "styles.css").read_text()
+    assert '<VoiceTelemetryStrip telemetry={snap?.voiceTelemetry}' in app
+    assert 'voiceTelemetry: snap?.voiceTelemetry' in app
+    assert 'Voice Latency &amp; Barge-In Telemetry' in strip and 'Heard-only rollbacks' in strip
+    assert 'toolSpans' in strip and 'voice-telemetry-track' in strip and '.voice-telemetry-track' in css
+    assert re.search(r'<footer className="ip-foot">.*\{b\.voiceLatency\}.*</footer>', intake, re.S)
 
 
 # web/src/lib/toxGuide.test.ts renders these. Regenerate after an intentional change:

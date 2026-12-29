@@ -14,6 +14,7 @@ import { ToxinGuide } from "./components/ToxinGuide";
 import { TransferBar } from "./components/TransferBar";
 import { Transcript } from "./components/Transcript";
 import { CheckIcon, VoiceLine, type LineState } from "./components/VoiceLine";
+import { VoiceTelemetryStrip } from "./components/VoiceTelemetryStrip";
 import { SCENARIOS, demoScenario, demoSessionId, runDemoReplay, sleep, type DemoDriver, type DemoFlag, type ScenarioId } from "./lib/demo";
 import { Foley, armOnGesture } from "./lib/foley";
 import { randomSessionId, wsBase } from "./lib/format";
@@ -515,6 +516,7 @@ export default function App() {
     revisions: snap?.revisions ?? [],
     clinic: caseClinic,
     handoff: snap?.handoff ?? null,
+    voiceTelemetry: snap?.voiceTelemetry,
   });
 
   const openSheet = sbar ? () => setSheetOpen(true) : undefined;
@@ -670,6 +672,7 @@ export default function App() {
             redFlag={snap?.redFlag ?? null}
             listening={watching && !snap}
           />
+          <VoiceTelemetryStrip telemetry={snap?.voiceTelemetry} />
 
           <div className="tabs-row">
           <div className="tabs" role="tablist" aria-label="Case views">

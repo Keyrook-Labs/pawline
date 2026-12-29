@@ -86,6 +86,7 @@ export function sbarMarkdown(b: SbarBrief, preparedAt: Date = new Date()): strin
     "---",
     "",
     safe(b.footer),
+    ...(b.voiceLatency ? ["", safe(b.voiceLatency)] : []),
     "",
   ].join("\n");
 }

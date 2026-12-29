@@ -182,6 +182,22 @@ class Database:
     def journal_mode(self) -> str:
         return self.conn.execute("PRAGMA journal_mode").fetchone()[0]
 
+    def write_healthy(self) -> bool:
+        """Probe a write against the real store and roll it back under the connection lock."""
+        try:
+            with self._lock:
+                conn = self.conn
+                conn.execute("SAVEPOINT preflight")
+                try:
+                    conn.execute("INSERT INTO counters VALUES ('preflight', 1) "
+                                 "ON CONFLICT(name) DO UPDATE SET value=value+1")
+                finally:
+                    conn.execute("ROLLBACK TO preflight")
+                    conn.execute("RELEASE preflight")
+        except (sqlite3.Error, OSError):
+            return False
+        return True
+
     # ---- pets -------------------------------------------------------------
     def pet_by_pin(self, pin: str) -> dict | None:
         with self._lock:

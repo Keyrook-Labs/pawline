@@ -17,6 +17,7 @@ from . import toxicology as tx
 from .config import Settings
 from .db import Database
 from .session import CallSession
+from .telemetry import TurnTiming
 
 log = logging.getLogger("pawline.tools")
 
@@ -123,12 +124,14 @@ class ToolRunner:
         clock: Callable[[], float] = time.time,
         sms_sender: Callable[[str, str], str] | None = None,
         directory: list[dict] | None = None,
+        timing: TurnTiming | None = None,
     ):
         self.session = session
         self.db = db
         self.settings = settings
         self.clock = clock
         self.sms_sender = sms_sender
+        self.timing = timing
         self.directory = clinics_dir.load_directory(settings.clinic_directory) if directory is None else directory
         if not session.directory:
             session.directory = clinics_dir.kind_for(self.directory, session.mode, session.person, session.demo)
@@ -149,14 +152,18 @@ class ToolRunner:
             ok = False
             latency = 0.0
         else:
-            t0 = time.perf_counter()
+            timer = self.timing.clock if self.timing else time.perf_counter
+            t0 = timer()
             try:
                 result = self._impl[name](args)
                 ok = result.get("ok", True) is not False
             except (ToolError, ValueError, TypeError) as exc:
                 result = {"ok": False, "error": str(exc)}
                 ok = False
-            latency = round((time.perf_counter() - t0) * 1000, 2)
+            ended = timer()
+            latency = round((ended - t0) * 1000, 2)
+            if self.timing:
+                self.timing.record_tool(t0, ended)
         entry_id = self.db.log_tool_call(self.session.session_id, name, args, result, latency, ok)
         self.session.tools.append(
             {"id": entry_id, "name": name, "args": args, "result": result, "latencyMs": latency, "ok": ok,

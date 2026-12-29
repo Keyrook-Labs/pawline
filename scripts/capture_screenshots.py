@@ -98,7 +98,7 @@ LAYOUT_PROBE = r"""
     + '.sbar-case, .sbar-row dd p, .sbar-row dt, .sbar-flags li, .section-sub, .case-opt, .case-switch, .step-body, '
     + '.journey ol, .hero-head, .meta-pill, .ip-page p, .ip-page li, .ip-page dd, .ip-page h1, .ip-page h2, '
     + '.tabs-row, .transfer-bar, .transfer-label, .transfer-state-label, .watch-note, .er-honest p, .er-honest li, '
-    + '.ip-trail td, .ip-acuity, .ip-patient, .sheet-side';
+    + '.ip-trail td, .ip-acuity, .ip-patient, .sheet-side, .voice-telemetry, .voice-telemetry-metric, .ip-voice-latency';
   for (const el of document.querySelectorAll(clipSel)) {
     if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline')
       out.clipped.push(String(el.className || el.tagName) + ': ' + el.textContent.slice(0, 80));
@@ -114,7 +114,7 @@ LAYOUT_PROBE = r"""
   }
   // Neighbours that must never collide.
   const groups = ['.topnav > *', '.crumbs > *', '.journey .step-body', '.hero-head > *', '.sheet-stage > *', '.tabs-row > *',
-                  '.ip-page > *', '.care-side > *', '.ip-acuity > *'];
+                  '.ip-page > *', '.care-side > *', '.ip-acuity > *', '.voice-telemetry > *'];
   for (const sel of groups) {
     const rects = [...document.querySelectorAll(sel)].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
     for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
@@ -132,6 +132,10 @@ LAYOUT_PROBE = r"""
     `${s.dataset.step}:${s.className.replace('step step-', '')}:${s.querySelector('.step-detail')?.textContent ?? ''}`);
   out.case = document.querySelector('.case-on')?.textContent;
   out.rolled = document.querySelectorAll('del.rolled').length;
+  out.latency = Object.fromEntries([...document.querySelectorAll('.voice-telemetry-metric')].map((el) =>
+    [el.dataset.metric, el.querySelector('dd').textContent.trim()]));
+  out.heardRollbacks = Number(document.querySelector('.voice-telemetry-rollback strong')?.textContent);
+  out.printLatency = sheet?.querySelector('.ip-voice-latency')?.textContent ?? null;
   out.osVoice = document.querySelector('.toggle')?.textContent;
   out.transfer = document.querySelector('.transfer-bar .transfer-label')?.textContent ?? null;
   out.vetButton = document.querySelector('.transfer-bar button')?.textContent ?? null;
@@ -354,8 +358,11 @@ async def audit_export(cdp: CDP, name: str, folder: Path) -> dict:
     bad = [f"PIN {EXPECTED[name]['pin']}"] if re.search(rf"(?<![\d.]){EXPECTED[name]['pin']}(?![\d.])", raw) else []
     bad += [f"phone or token {m}" for m in PHONE_OR_TOKEN.findall(raw)]
     bad += [f"owner {n}" for n in EXPECTED[name]["owner"] if re.search(rf"\b{n}\b", raw, re.IGNORECASE)]
-    if data["schema"] != "pawline.audit/v1" or data["app"]["version"] != "2.6.0" or data["sbar"]["acuity"] != "RED":
+    if data["schema"] != "pawline.audit/v1" or data["app"]["version"] != "2.7.0" or data["sbar"]["acuity"] != "RED":
         bad.append("unexpected audit content")
+    timing = data.get("voiceTelemetry", {})
+    if timing.get("heardOnlyRollbackCount") != 2 or timing.get("summary", {}).get("speechEndToFirstTokenMs", {}).get("count") != 2:
+        bad.append("missing replay voice telemetry")
     if data["handoff"]["status"] != "vet_accepted" or data["handoff"]["revisionMatched"] is not True:
         bad.append(f"audit handoff {data['handoff']['status']}")
     return {"file": path.name, "bytes": len(raw), "frames": data["conversationRelay"]["framesSeen"], "bad": bad}
@@ -366,7 +373,7 @@ def check_sbar(name: str, path: Path) -> dict:
     want = EXPECTED[name]
     bad = [f"private value {v}" for v in (want["pin"], *want["owner"]) if re.search(rf"\b{v}\b", text)]
     bad += [f"phone or token {m}" for m in PHONE_OR_TOKEN.findall(text)]
-    bad += [f"missing {part!r}" for part in (want["sbar"], "Never induce emesis", "Merck", "**ETA:**", "## Timeline", "UTC")
+    bad += [f"missing {part!r}" for part in (want["sbar"], "Never induce emesis", "Merck", "**ETA:**", "## Timeline", "UTC", "p50 / p95")
             if part not in text]
     return {"file": path.name, "bytes": len(text.encode()), "bad": bad}
 
@@ -578,6 +585,10 @@ def problems(report: dict) -> list[str]:
         bad.append("OS voice is not off by default")
     for c in CASES:
         r, want = report[c], EXPECTED[c]
+        if r["accepted"]["heardRollbacks"] != 2 or not all(v.endswith(" ms") for v in r["accepted"]["latency"].values()):
+            bad.append(f"{c}: timings or heard-only rollbacks missing from console")
+        if "p50 / p95" not in (r["sheet"]["printLatency"] or ""):
+            bad.append(f"{c}: missing intake footer percentiles")
         if want["dose"] and want["dose"] not in (r["care"]["dose"] or ""):
             bad.append(f"{c}: dose shows {r['care']['dose']}")
         if not (r["sheet"]["acuity"] or "").startswith(want["verdict"]):
@@ -587,6 +598,9 @@ def problems(report: dict) -> list[str]:
             if g["rows"] != 12 or g["clipped"] or g["outside"]:
                 bad.append(f"{c}: guide {step} {g}")
     bad += report["errors"]
+    live = report["watch"]["accepted"]
+    if live["heardRollbacks"] != 1 or not live["latency"].get("bargeInCutoverMs", "").endswith(" ms"):
+        bad.append("watch: missing live cutover telemetry")
     return bad
 
 

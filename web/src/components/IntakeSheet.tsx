@@ -241,6 +241,7 @@ export function IntakeSheet({ brief: b, preparedAt, stamp = "Prepared" }: SheetP
         </p>
         <footer className="ip-foot">
           {b.footer} {stamp} {when}.
+          {b.voiceLatency && <div className="ip-voice-latency">{b.voiceLatency}</div>}
         </footer>
       </div>
     </article>

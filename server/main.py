@@ -17,6 +17,7 @@ from typing import Any, Callable, Literal
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIWebSocketRoute
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -29,6 +30,7 @@ from .db import Database
 from .llm import AgentTurn, BaseEngine, make_engine
 from .security import SlidingWindowLimiter, same_origin, validate_twilio_signature
 from .session import SIM_PREFIX, CallSession, simulator_session_id
+from .telemetry import TurnTiming, elapsed_ms
 from .tools import ToolRunner, build_whisper
 from .twiml import (
     dial_status_twiml, fallback_text, handoff_query, handoff_twiml, voice_twiml, vet_response_twiml, vet_whisper_twiml,
@@ -38,6 +40,7 @@ log = logging.getLogger("pawline")
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 MAX_SESSIONS = 200
+RELAY_PATH = "/ws/relay"
 
 
 class SimVet(BaseModel):
@@ -128,7 +131,8 @@ class ConsoleHub:
 
 
 def create_app(settings: Settings | None = None, clock: Callable[[], float] = time.time,
-               sms_sender: Callable[[str, str], str] | None = None) -> FastAPI:
+               sms_sender: Callable[[str, str], str] | None = None,
+               *, timer: Callable[[], float] = time.perf_counter) -> FastAPI:
     settings = settings or load_settings()
     db = Database(settings.db_path)
 
@@ -213,22 +217,25 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         session.log_frame("out", frame)
         await ws.send_text(json.dumps(frame))
 
-    async def speak(ws: WebSocket, session: CallSession, text: str) -> None:
-        session.add_agent(text)
+    async def speak(ws: WebSocket, session: CallSession, text: str, timing: TurnTiming) -> None:
+        entry = session.add_agent(text)
         sentences = [s for s in SENTENCE_SPLIT.split(text.strip()) if s]
         for i, sentence in enumerate(sentences):
             last = i == len(sentences) - 1
             await send(ws, session, {"type": "text", "token": sentence + ("" if last else " "), "last": last,
                                      "lang": session.language})
+            if timing.first_token is None:
+                timing.first_token = elapsed_ms(timing.started, timer())
+            timing.agent_entry_id = entry["id"]
 
-    async def apply_turn(ws: WebSocket, session: CallSession, turn: AgentTurn) -> None:
+    async def apply_turn(ws: WebSocket, session: CallSession, turn: AgentTurn, timing: TurnTiming) -> None:
         pending: list[str] = []
         for action in turn.actions + [{"type": "_flush"}]:
             if action["type"] == "say":
                 pending.append(action["text"])
                 continue
             if pending:
-                await speak(ws, session, " ".join(pending))
+                await speak(ws, session, " ".join(pending), timing)
                 pending = []
             if action["type"] == "language":
                 code = action["code"]
@@ -244,11 +251,12 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 else:
                     session.status = "ended"
                 await send(ws, session, frame)
-            await hub.publish(session)
+        session.voice_telemetry.turns.append(timing.finish())
+        await hub.publish(session)
 
-    def runner(session: CallSession, store: Database | None = None) -> ToolRunner:
-        return ToolRunner(session, store or db, settings, clock=clock, sms_sender=sms_sender,
-                          directory=clinic_directory)
+    def runner(session: CallSession, store: Database, timing: TurnTiming) -> ToolRunner:
+        return ToolRunner(session, store, settings, clock=clock, sms_sender=sms_sender,
+                          directory=clinic_directory, timing=timing)
 
     # ------------------------------------------------------------- TwiML
     @app.post("/twiml/voice")
@@ -341,7 +349,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         return xml(dial_status_twiml(settings, connected, case, str(language).lower().startswith("es")))
 
     # ------------------------------------------------------------- relay
-    @app.websocket("/ws/relay")
+    @app.websocket(RELAY_PATH)
     async def ws_relay(ws: WebSocket) -> None:
         sim = ws.query_params.get("sim") == "1"
         # The guided replays (1 = Biscuit, 2 = Mochi) only exist on the browser simulator; ignored on real calls.
@@ -366,12 +374,14 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                     try:
                         raw = await asyncio.wait_for(ws.receive_text(), settings.transfer_hold_seconds)
                     except TimeoutError:
+                        timing = TurnTiming("transferTimeout", timer(), timer)
                         session.add_system("No answer to the exposure question: transferring to the ER vet")
-                        turn = await asyncio.to_thread(engine.complete_transfer, session, runner(session, store))
-                        await apply_turn(ws, session, turn)
+                        turn = await asyncio.to_thread(engine.complete_transfer, session, runner(session, store, timing))
+                        await apply_turn(ws, session, turn, timing)
                         continue
                 else:
                     raw = await ws.receive_text()
+                received = timer()
                 try:
                     msg = json.loads(raw)
                 except json.JSONDecodeError:
@@ -402,7 +412,9 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                     session.directory = clinics_dir.kind_for(clinic_directory, mode, str(session.person or ""), demo)
                     registry.create(session, track_latest=not demo)
                     session.log_frame("in", msg)
-                    await speak(ws, session, engine.greeting(session))
+                    timing = TurnTiming("greeting", received, timer)
+                    await speak(ws, session, engine.greeting(session), timing)
+                    session.voice_telemetry.turns.append(timing.finish())
                     await hub.publish(session)
                     continue
                 if session is None:
@@ -412,24 +424,32 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                     text = str(msg.get("voicePrompt") or "").strip()[:1000]
                     if not msg.get("last", True) or not text:
                         continue
+                    timing = TurnTiming("speech", received, timer)
                     session.add_caller(text, msg.get("lang"))
                     await hub.publish(session)
-                    turn = await asyncio.to_thread(engine.handle_prompt, session, text, runner(session, store))
-                    await apply_turn(ws, session, turn)
+                    turn = await asyncio.to_thread(engine.handle_prompt, session, text, runner(session, store, timing))
+                    await apply_turn(ws, session, turn, timing)
                 elif typ == "dtmf":
+                    timing = TurnTiming("dtmf", received, timer)
                     digit = str(msg.get("digit", ""))[:1]
-                    turn = await asyncio.to_thread(engine.on_dtmf, session, digit, runner(session, store))
+                    turn = await asyncio.to_thread(engine.on_dtmf, session, digit, runner(session, store, timing))
                     if turn is not None:
                         session.add_caller("Keyed clinic PIN ••••", kind="dtmf")
-                        await apply_turn(ws, session, turn)
+                        await apply_turn(ws, session, turn, timing)
                     else:
                         await hub.publish(session)
                 elif typ == "interrupt":
+                    # Twilio (or the simulator) has stopped TTS when it sends this event.
                     result = session.apply_interrupt(
                         str(msg.get("utteranceUntilInterrupt") or ""), msg.get("durationUntilInterruptMs")
                     )
                     if result:
-                        session.add_system(f"Barge-in: rolled back {len(result['rolledBack'])} unread characters")
+                        chars = len(result["rolledBack"])
+                        session.voice_telemetry.barge_ins.append({
+                            "agentEntryId": result["entryId"], "rolledBackChars": chars,
+                            "bargeInCutoverMs": elapsed_ms(received, timer()),
+                        })
+                        session.add_system(f"Barge-in: rolled back {chars} unread characters")
                     await hub.publish(session)
                 elif typ == "error":
                     session.add_system(f"Twilio error: {msg.get('description', 'unknown')}")
@@ -480,6 +500,30 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
             hub.discard(session_id, ws)
 
     # ------------------------------------------------------------- REST
+    @app.get("/api/preflight")
+    def preflight() -> JSONResponse:
+        signature = ("disabled" if not settings.validate_signature else
+                     "enforced" if settings.twilio_auth_token else "missing-auth-token")
+        relay_registered = any(isinstance(route, APIWebSocketRoute) and route.path == RELAY_PATH for route in app.routes)
+        provider = settings.llm_provider or "mock"
+        if provider not in {"mock", "anthropic", "openai"}:
+            provider = "unsupported"
+        llm_status = "demo" if provider == "mock" else "configured" if provider == engine.name else "fallback"
+        writable = db.write_healthy()
+        degraded = not (writable and relay_registered) or signature == "missing-auth-token" or llm_status == "fallback"
+        return JSONResponse({
+            "version": __version__,
+            "status": "degraded" if degraded else "ready" if signature == "enforced" else "demo",
+            "webhookSignature": signature,
+            "conversationRelay": {"path": RELAY_PATH, "status": "registered" if relay_registered else "missing",
+                                  "simulator": "enabled" if settings.allow_simulator else "disabled"},
+            "voiceSdk": "configured" if settings.voice_sdk_configured else "demo",
+            "llm": {"requested": provider, "active": engine.name, "status": llm_status},
+            "sqlite": {"write": "ok" if writable else "failed"},
+            "sms": "configured" if settings.sms_configured else "demo",
+            "erTransfer": "configured" if settings.er_vet_number else "fallback",
+        }, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/health")
     def health() -> dict:
         db_ok = db.journal_mode() == "wal"

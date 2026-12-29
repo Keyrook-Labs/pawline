@@ -214,6 +214,26 @@ export interface Pet {
   clinic: string | null;
 }
 
+export interface VoiceTurn {
+  kind: "greeting" | "speech" | "dtmf" | "transferTimeout";
+  agentEntryId: number | null;
+  firstTokenMs: number | null;
+  speechEndToFirstTokenMs: number | null;
+  toolExecMs: number;
+  toolSpans: { offsetMs: number; durationMs: number }[];
+  totalTurnMs: number;
+}
+
+export type VoiceMetric = "speechEndToFirstTokenMs" | "toolExecMs" | "totalTurnMs" | "bargeInCutoverMs";
+
+export interface VoiceTelemetry {
+  scope: "relay";
+  turns: VoiceTurn[];
+  bargeIns: { agentEntryId: number; bargeInCutoverMs: number; rolledBackChars: number }[];
+  heardOnlyRollbackCount: number;
+  summary: Record<VoiceMetric, { count: number; p50: number | null; p95: number | null }>;
+}
+
 export interface Snapshot {
   sessionId: string;
   mode: "sim" | "twilio";
@@ -241,5 +261,6 @@ export interface Snapshot {
   directory?: DirectoryKind;
   transcript: TranscriptEntry[];
   tools: ToolEntry[];
+  voiceTelemetry?: VoiceTelemetry | null;
   frames: Frame[];
 }

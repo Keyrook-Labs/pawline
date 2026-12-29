@@ -8,7 +8,8 @@ import { formatDiffValue } from "./diff";
 import { sentenceCase, TIER_LABEL } from "./meter";
 import { DEMO_CLINIC_ADDRESSES, OWNER_WITHHELD, redact } from "./redact";
 import { transferPhase } from "./transfer";
-import type { Assessment, CaseData, Checklist, Clinic, Handoff, Pet, Revision, Tier } from "./types";
+import { voiceLatencyFooter } from "./voiceTelemetry";
+import type { Assessment, CaseData, Checklist, Clinic, Handoff, Pet, Revision, Tier, VoiceTelemetry } from "./types";
 
 export type SbarKey = "S" | "B" | "A" | "R";
 
@@ -27,6 +28,7 @@ export interface SbarBrief {
   sections: SbarSection[];
   flags: string[];
   footer: string;
+  voiceLatency?: string;
   /** The rest feeds the 1-page ER intake sheet. */
   acuity: Acuity;
   patient: PatientFields;
@@ -99,6 +101,7 @@ export interface SbarInput {
   revisions: Revision[];
   clinic: Clinic | null;
   handoff: Handoff | null;
+  voiceTelemetry?: VoiceTelemetry | null;
 }
 
 /** Urban drive estimate used for the ETA line (clearly labelled as an estimate). */
@@ -269,7 +272,7 @@ function acuityReason(a: Assessment, c: CaseData): string {
   return `${mgkg(a.doseMgKg)} ${a.compound}, ${sentenceCase(a.band).toLowerCase()} band${signs}`;
 }
 
-export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, handoff }: SbarInput): SbarBrief | null {
+export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, handoff, voiceTelemetry }: SbarInput): SbarBrief | null {
   if (!c || !a) return null;
   const name = c.petName ?? pet?.name ?? null;
   const breed = c.breed ?? pet?.breed ?? null;
@@ -359,6 +362,7 @@ export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, 
     ],
     flags: safetyFlags(a, c, pet),
     footer: SBAR_FOOTER,
+    voiceLatency: voiceLatencyFooter(voiceTelemetry?.summary),
     acuity: { code: ACUITY_CODE[c.tier], label: TIER_LABEL[c.tier], priority: c.erBayPriority, reason: acuityReason(a, c) },
     patient: {
       name: name ?? `Unverified ${c.species}`,
@@ -395,5 +399,6 @@ export function formatSbarText(b: SbarBrief): string {
     for (const l of [...s.lines, ...(s.notes ?? [])]) out.push(`  ${safe(l)}`);
   }
   out.push("", b.footer);
+  if (b.voiceLatency) out.push(b.voiceLatency);
   return out.join("\n");
 }
