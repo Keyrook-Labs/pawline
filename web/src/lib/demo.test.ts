@@ -8,9 +8,12 @@ import { SimRelay, interruptIfSpeaking } from "./relay";
 import { SimSpeaker } from "./speech";
 
 /** Fake line: simulated clock, speech that takes real time, and server state that follows the frames. */
-function fakeLine(opts: { answerOk?: boolean; pinReplyMs?: number; rev1SpeechMs?: number; pin?: string } = {}) {
+function fakeLine(opts: { answerOk?: boolean; pinReplyMs?: number; rev1SpeechMs?: number; pin?: string; vetSilent?: boolean } = {}) {
   const log: string[] = [];
-  const state = { now: 0, speakUntil: 0, digits: "", verified: false, revision: 0, midSentenceAtBargeIn: null as boolean | null };
+  const state = {
+    now: 0, speakUntil: 0, digits: "", verified: false, revision: 0, midSentenceAtBargeIn: null as boolean | null,
+    handoff: null as string | null, acceptedAt: null as number | null, bridgedAt: null as number | null,
+  };
   const speak = (ms: number) => (state.speakUntil = state.now + ms);
   const d: DemoDriver = {
     answer: async () => {
@@ -36,7 +39,15 @@ function fakeLine(opts: { answerOk?: boolean; pinReplyMs?: number; rev1SpeechMs?
       state.midSentenceAtBargeIn = state.now < state.speakUntil;
       log.push(`barge:${text}`);
       state.revision = 2;
+      state.handoff = "bridging"; // Rev 2 is critical: the relay ends and Twilio starts dialing the vet
+      state.bridgedAt = state.now;
       speak(20_000);
+    },
+    handoffStatus: () => state.handoff,
+    vetAccepts: () => {
+      log.push("vet:accept");
+      state.acceptedAt = state.now;
+      if (!opts.vetSilent) state.handoff = "vet_accepted";
     },
     showTab: (t: DemoTab) => log.push(`tab:${t}`),
     cue: (n) => log.push(`cue:${n}`),
@@ -93,11 +104,26 @@ describe("?demo=2 · Mochi, cat, Easter lily", () => {
     expect(await runDemoReplay(d, new AbortController().signal, undefined, SCENARIOS.mochi)).toBe("complete");
     expect(log.filter((l) => !l.startsWith("cue:"))).toEqual([
       "tab:care", "answer", ...[...MOCHI_PIN].map((x) => `key:${x}`), `say:${MOCHI_REPORT}`, "tab:transcript", `barge:${MOCHI_CUT_IN}`,
-      "tab:handoff",
+      "tab:handoff", "vet:accept",
     ]);
     expect(state.midSentenceAtBargeIn).toBe(true);
     expect(state.now).toBeGreaterThanOrEqual(20_000);
     expect(state.now).toBeLessThanOrEqual(30_000);
+  });
+});
+
+describe("the replay's last step: the vet presses 1", () => {
+  it("waits on the Rev 2 transfer, lets the vet hear the whisper, then accepts", async () => {
+    const { d, state } = fakeLine();
+    expect(await runDemoReplay(d, new AbortController().signal)).toBe("complete");
+    expect(state.handoff).toBe("vet_accepted");
+    expect(state.acceptedAt! - state.bridgedAt!).toBeGreaterThanOrEqual(2000);
+  });
+
+  it("never reports completion while the transfer is still only ringing", async () => {
+    const { d, state } = fakeLine({ vetSilent: true });
+    expect(await runDemoReplay(d, new AbortController().signal)).toBe("failed");
+    expect(state.handoff).toBe("bridging");
   });
 });
 
@@ -152,6 +178,7 @@ describe("guided replay script", () => {
     const steps = log.filter((l) => !l.startsWith("cue:"));
     expect(steps).toEqual([
       "tab:care", "answer", ...[...DEMO_PIN].map((x) => `key:${x}`), `say:${DEMO_REPORT}`, "tab:transcript", `barge:${DEMO_CUT_IN}`, "tab:handoff",
+      "vet:accept",
     ]);
     expect(log.filter((l) => l.startsWith("cue:"))).toEqual(["cue:1", "cue:2", "cue:3"]);
     expect(state.midSentenceAtBargeIn).toBe(true);
@@ -221,7 +248,7 @@ describe("/ws/relay replay parity", () => {
     let now = 0;
     const speaker = new SimSpeaker({ synth: null, now: () => now });
     const sent: Record<string, unknown>[] = [];
-    const server = { digits: "", verified: false, revision: 0 };
+    const server = { digits: "", verified: false, revision: 0, accepted: false };
 
     class FakeRelayWS {
       static OPEN = 1;
@@ -277,6 +304,10 @@ describe("/ws/relay replay parity", () => {
       speaking: () => speaker.speaking,
       pinVerified: () => server.verified,
       revision: () => server.revision,
+      handoffStatus: () => (server.revision >= 2 ? (server.accepted ? "vet_accepted" : "bridging") : null),
+      vetAccepts: () => {
+        server.accepted = true;
+      },
       sleep: async (ms) => {
         now += ms;
       },

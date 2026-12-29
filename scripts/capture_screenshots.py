@@ -3,15 +3,19 @@
 Runs the real backend (serving web/dist) with a throwaway SQLite DB and drives Chrome over the DevTools
 protocol:
 
-    docs/screenshot-idle.png     idle console
-    docs/screenshot-console.png  ?demo=1 end state (Biscuit · dog · chocolate), Care & ER Map tab
+    docs/screenshot-idle.png     idle console (Watch Live Calls, labelled demo ER directory)
+    docs/screenshot-handoff.png  ?demo=1 while the vet is ringing: "Bridging (Whispering Rev 2 to Vet)", unchecked
+    docs/screenshot-console.png  ?demo=1 end state (Biscuit · dog · chocolate): vet pressed 1, Care & ER Map tab
     docs/screenshot-sbar.png     ?demo=2 end state (Mochi · cat · Easter lily), 1-page ER intake sheet preview
     docs/screenshot-toxin-guide.png  Toxin Guide over Biscuit's case, showing the same 86.7 mg/kg
+    docs/screenshot-live.png     Watch Live Calls: a Twilio-protocol phone call after the vet accepted
 
 It also opens every tab and both intake sheets, prints each sheet to PDF to prove it is one page, runs live checks in
 the Toxin Guide, downloads the SBAR Markdown and the audit JSON through the real buttons and reads both files back.
-It fails on clipping, overlap, overflow, a wrong figure, a secret in a download, any console error or exception, and
-any HTTP 4xx/5xx.
+It drives a phone call over `/ws/relay` with Twilio's webhooks while the console watches, and a red-flag simulator call
+whose vet transfer is accepted with the on-screen button. It fails on clipping, overlap, overflow, a wrong figure, a
+handoff checked off before the vet accepts, a demo clinic told to a phone caller, a secret or owner name in a download,
+any console error or exception, and any HTTP 4xx/5xx.
 
     .venv/bin/python scripts/capture_screenshots.py
 
@@ -67,9 +71,14 @@ WHAT_IF = {
         ({"toxin": "lilies"}, "RED", "Any exposure"),
     ],
 }
+# Synthetic, built at run time: a CallSid for the phone leg and a 555 vet line that is never dialed (TwiML only).
+PHONE_SID = "CA" + "0123456789abcdef" * 2
+VET_LINE = "+12065550111"
+CALLER = "+12065550100"
+DEMO_CLINIC_TEXT = ("Lake Union 24/7", "Harborview", "Metro Veterinary", "Fairview", "Pier Street", "Meridian Ave", "LKU-", "MVS-")
 PHONE_OR_TOKEN = re.compile(r"\+\d{8,15}|\b\d{3}[-. ]\d{3}[-. ]\d{4}\b|\b(?:AC|SK|CA)[0-9a-f]{32}\b|\bsk-[\w-]{16,}")
 # Screenshots must never reach a real provider, whatever the shell exports.
-PRIVATE_ENV = ("TWILIO_", "ANTHROPIC_", "OPENAI_", "CONSOLE_API_KEY", "PUBLIC_BASE_URL", "ER_VET_NUMBER")
+PRIVATE_ENV = ("TWILIO_", "ANTHROPIC_", "OPENAI_", "CONSOLE_API_KEY", "PUBLIC_BASE_URL", "ER_VET_NUMBER", "PAWLINE_CLINIC")
 
 LAYOUT_PROBE = r"""
 (() => {
@@ -88,6 +97,7 @@ LAYOUT_PROBE = r"""
     + '.capsule-text, .pin-status, .toggle, .crumbs, .case-title, .delta, .band-label, .clinic-wait, .tag, '
     + '.sbar-case, .sbar-row dd p, .sbar-row dt, .sbar-flags li, .section-sub, .case-opt, .case-switch, .step-body, '
     + '.journey ol, .hero-head, .meta-pill, .ip-page p, .ip-page li, .ip-page dd, .ip-page h1, .ip-page h2, '
+    + '.tabs-row, .transfer-bar, .transfer-label, .transfer-state-label, .watch-note, .er-honest p, .er-honest li, '
     + '.ip-trail td, .ip-acuity, .ip-patient, .sheet-side';
   for (const el of document.querySelectorAll(clipSel)) {
     if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline')
@@ -103,7 +113,7 @@ LAYOUT_PROBE = r"""
     if (Math.abs(paper.height - paper.width * 11 / 8.5) > 2) out.overflowing.push('paper grew past 8.5×11');
   }
   // Neighbours that must never collide.
-  const groups = ['.topnav > *', '.crumbs > *', '.journey .step-body', '.hero-head > *', '.sheet-stage > *',
+  const groups = ['.topnav > *', '.crumbs > *', '.journey .step-body', '.hero-head > *', '.sheet-stage > *', '.tabs-row > *',
                   '.ip-page > *', '.care-side > *', '.ip-acuity > *'];
   for (const sel of groups) {
     const rects = [...document.querySelectorAll(sel)].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
@@ -123,6 +133,13 @@ LAYOUT_PROBE = r"""
   out.case = document.querySelector('.case-on')?.textContent;
   out.rolled = document.querySelectorAll('del.rolled').length;
   out.osVoice = document.querySelector('.toggle')?.textContent;
+  out.transfer = document.querySelector('.transfer-bar .transfer-label')?.textContent ?? null;
+  out.vetButton = document.querySelector('.transfer-bar button')?.textContent ?? null;
+  out.directory = document.querySelector('.er')?.dataset.directory ?? null;
+  out.erText = document.querySelector('.er')?.textContent ?? null;
+  out.buttons = [...document.querySelectorAll('.voice button')].map((b) => b.textContent.trim()).filter((t) => t.length > 3);
+  out.watchNote = document.querySelector('.watch-note')?.textContent ?? null;
+  out.lineText = document.querySelector('.line-text')?.textContent ?? null;
   out.acuity = sheet?.querySelector('.ip-code')?.textContent;
   out.eta = sheet?.querySelector('.ip-eta strong')?.textContent;
   return out;
@@ -336,8 +353,11 @@ async def audit_export(cdp: CDP, name: str, folder: Path) -> dict:
     # Server-side redaction: PINs and phone numbers are masked (the clinic record itself stays in the file).
     bad = [f"PIN {EXPECTED[name]['pin']}"] if re.search(rf"(?<![\d.]){EXPECTED[name]['pin']}(?![\d.])", raw) else []
     bad += [f"phone or token {m}" for m in PHONE_OR_TOKEN.findall(raw)]
-    if data["schema"] != "pawline.audit/v1" or data["app"]["version"] != "2.5.0" or data["sbar"]["acuity"] != "RED":
+    bad += [f"owner {n}" for n in EXPECTED[name]["owner"] if re.search(rf"\b{n}\b", raw, re.IGNORECASE)]
+    if data["schema"] != "pawline.audit/v1" or data["app"]["version"] != "2.6.0" or data["sbar"]["acuity"] != "RED":
         bad.append("unexpected audit content")
+    if data["handoff"]["status"] != "vet_accepted" or data["handoff"]["revisionMatched"] is not True:
+        bad.append(f"audit handoff {data['handoff']['status']}")
     return {"file": path.name, "bytes": len(raw), "frames": data["conversationRelay"]["framesSeen"], "bad": bad}
 
 
@@ -363,10 +383,15 @@ async def replay(cdp: CDP, app_url: str, name: str) -> dict:
     await cdp.until("!!document.querySelector('[data-step=recheck].step-current')", DEMO_LIMIT_S)
     await cdp.pump(0.6)
     out["rev1"] = await capture(cdp, TMP / f"{name}-rev1.png")
-    # The script's last step shows the handoff tab once Rev 2 and the vet transfer are on screen.
-    await cdp.until("!!document.querySelector('[data-step=handoff].step-done') && "
+    # Rev 2: the handoff tab, the vet still ringing. The journey must not check the handoff off yet.
+    await cdp.until("!!document.querySelector('.transfer-bar[data-status=bridging]') && "
                     "document.querySelector('[data-tab=handoff]')?.getAttribute('aria-selected') === 'true'", DEMO_LIMIT_S)
+    await cdp.pump(0.3)
+    out["bridging"] = await capture(cdp, TMP / f"{name}-bridging.png")
+    # The replay's last step: the simulated vet presses 1. Only now is the handoff done.
+    await cdp.until("!!document.querySelector('[data-step=handoff].step-done')", DEMO_LIMIT_S)
     await cdp.pump(0.8)
+    out["accepted"] = await capture(cdp, TMP / f"{name}-accepted.png")
     for tab in (*TAB_IDS, "care"):
         await click(cdp, f'[data-tab="{tab}"]')
         out[tab] = await capture(cdp, TMP / f"{name}-{tab}.png")
@@ -389,6 +414,88 @@ async def replay(cdp: CDP, app_url: str, name: str) -> dict:
     return out
 
 
+async def relay_call(app_url: str, sim: bool, sid: str, *steps: dict) -> list[dict]:
+    """Drive /ws/relay the way Twilio (or the browser line) does; return the frames of the last reply."""
+    url = app_url.replace("http://", "ws://") + "/ws/relay" + ("?sim=1" if sim else "")
+    async with websockets.connect(url) as ws:
+        async def reply(until_end: bool) -> list[dict]:
+            frames = []
+            while True:
+                frames.append(json.loads(await asyncio.wait_for(ws.recv(), 10)))
+                f = frames[-1]
+                if f["type"] == "end" or (f["type"] == "text" and f["last"] and not until_end):
+                    return frames
+        await ws.send(json.dumps({"type": "setup", "sessionId": "VX" + sid[-32:], "callSid": sid, "from": CALLER,
+                                  "to": "pawline", "direction": "inbound", "customParameters": {}}))
+        frames = await reply(False)
+        for step in steps:
+            await ws.send(json.dumps(step))
+            if step["type"] == "prompt":
+                frames = await reply(step.get("untilEnd", False))
+        return frames
+
+
+def prompt(text: str, until_end: bool = False) -> dict:
+    return {"type": "prompt", "voicePrompt": text, "lang": "en-US", "last": True, "untilEnd": until_end}
+
+
+async def watch_live(cdp: CDP, app_url: str) -> dict:
+    """Watch Live Calls, then a phone call with Twilio's transfer webhooks, while a simulator call is ignored."""
+    out: dict = {}
+    await cdp.call("Page.navigate", url=app_url + "/")
+    await cdp.pump(1.5)
+    await click_text(cdp, ".voice", "Watch Live Calls", 1.0)
+    await relay_call(app_url, True, "SIM-ignored-while-watching", prompt("My 10 kg dog ate a bar of milk chocolate"))
+    await cdp.pump(1.0)
+    out["listening"] = await capture(cdp, TMP / "watch-listening.png")
+
+    end = (await relay_call(
+        app_url, False, PHONE_SID,
+        prompt("My 10 kg dog got one 800 mg ibuprofen tablet"),
+        {"type": "interrupt", "utteranceUntilInterrupt": "One 800", "durationUntilInterruptMs": 900},
+        prompt("Wait, he actually ate three 800 mg ibuprofen tablets", until_end=True),
+    ))[-1]
+    twiml = httpx.post(f"{app_url}/twiml/handoff", data={"CallSid": PHONE_SID, "HandoffData": end["handoffData"]}).text
+    urls = {k: v.replace("&amp;", "&") for k, v in re.findall(r'(action|url)="(http://[^"]+/twilio/[^"]+)"', twiml)}
+    whisper = httpx.post(urls["url"], data={"ParentCallSid": PHONE_SID}).text
+    await cdp.pump(1.0)
+    out["bridging"] = await capture(cdp, TMP / "watch-bridging.png")
+    respond = re.search(r'action="([^"]+)"', whisper).group(1).replace("&amp;", "&")
+    answer = httpx.post(respond, data={"Digits": "1"}).text
+    await cdp.pump(1.0)
+    out["accepted"] = await capture(cdp, TMP / "watch-accepted.png")
+    closing = httpx.post(urls["action"], data={"DialCallStatus": "completed", "DialBridged": "true"}).text
+    await cdp.pump(1.0)
+    out["completed"] = await capture(cdp, TMP / "watch-completed.png")
+    out["twiml"] = {"handoff": twiml, "whisper": whisper, "answer": answer, "closing": closing}
+    await click_text(cdp, ".voice", "Stop Watching", 0.5)
+    return out
+
+
+async def red_flag(cdp: CDP, app_url: str) -> dict:
+    """A simulator call with a seizure and no weight, then the one-click "Vet presses 1" button."""
+    out: dict = {}
+    await click_text(cdp, ".voice", "Answer Line (Demo)", 1.5)
+    await click(cdp, '[data-tab="transcript"]', 0.3)
+    await cdp.js(
+        "(() => { const el = document.querySelector('.t-input input');"
+        " Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el,"
+        " 'My dog ate dark chocolate and is having a seizure'); el.dispatchEvent(new Event('input', { bubbles: true })); })()"
+    )
+    await cdp.pump(0.2)
+    await click(cdp, ".t-input .btn-send", 0.5)
+    await cdp.until("!!document.querySelector('.transfer-bar[data-status=bridging]')", 8)
+    await click(cdp, '[data-tab="care"]', 0.5)
+    out["bridging"] = await capture(cdp, TMP / "redflag-bridging.png")
+    await click(cdp, ".transfer-bar button", 0.2)
+    await cdp.until("!!document.querySelector('.transfer-bar[data-status=vet_accepted]')", 8)
+    await cdp.pump(0.5)
+    out["accepted"] = await capture(cdp, TMP / "redflag-accepted.png")
+    await click(cdp, '[data-tab="handoff"]', 0.6)
+    out["handoffTab"] = await capture(cdp, TMP / "redflag-handoff.png")
+    return out
+
+
 async def drive(app_url: str, chrome_port: int) -> dict:
     version = httpx.get(f"http://127.0.0.1:{chrome_port}/json/version", timeout=5).json()
     targets = httpx.get(f"http://127.0.0.1:{chrome_port}/json/list", timeout=5).json()
@@ -404,15 +511,65 @@ async def drive(app_url: str, chrome_port: int) -> dict:
         report["idle"] = await capture(cdp, TMP / "idle.png")
         for name in CASES:
             report[name] = await replay(cdp, app_url, name)
+        report["watch"] = await watch_live(cdp, app_url)
+        report["redFlag"] = await red_flag(cdp, app_url)
         report["httpResponses"] = cdp.responses
         report["errors"] = cdp.errors
         return report
 
 
-def problems(report: dict) -> list[str]:
+def handoff_step(probe: dict) -> str:
+    return next((j.split(":")[1] for j in probe["journey"] if j.startswith("handoff:")), "")
+
+
+def transfer_problems(report: dict) -> list[str]:
+    """Nothing is checked off before the vet accepts, and a phone caller never sees or hears a demo clinic."""
     bad = []
-    pages = ("rev1", *TAB_IDS, "care", "sheet", "sheetExported")
-    states = {"idle": report["idle"], **{f"{c}/{k}": report[c][k] for c in CASES for k in pages}}
+    checks = [(f"{c}/bridging", report[c]["bridging"], "current", "Bridging (Whispering Rev 2 to Vet)") for c in CASES]
+    checks += [(f"{c}/accepted", report[c]["accepted"], "done", "Vet Pressed 1 · Accepted & Connected") for c in CASES]
+    checks += [
+        ("watch/bridging", report["watch"]["bridging"], "current", "Bridging (Whispering Rev 2 to Vet)"),
+        ("watch/accepted", report["watch"]["accepted"], "done", "Vet Pressed 1 · Accepted & Connected"),
+        ("watch/completed", report["watch"]["completed"], "done", "Transfer completed · vet spoke with owner"),
+        ("redFlag/bridging", report["redFlag"]["bridging"], "current", "Bridging (Whispering red flag to Vet)"),
+        ("redFlag/accepted", report["redFlag"]["accepted"], "done", "Vet Pressed 1 · Accepted & Connected"),
+    ]
+    for name, probe, state, label in checks:
+        if handoff_step(probe) != state or probe["transfer"] != label:
+            bad.append(f"{name}: handoff {handoff_step(probe)!r}, transfer {probe['transfer']!r}")
+    for name in ("listening", "bridging", "accepted", "completed"):
+        probe = report["watch"][name]
+        leaked = [t for t in DEMO_CLINIC_TEXT if t in (probe["erText"] or "")]
+        if leaked or probe["vetButton"]:
+            bad.append(f"watch/{name}: demo clinic {leaked} or vet button {probe['vetButton']!r} on a phone call")
+    listening = report["watch"]["listening"]
+    if "Listening for live Twilio PSTN calls" not in (listening["watchNote"] or "") or listening["transfer"] or \
+            "Listening for live Twilio PSTN calls" not in (listening["title"] or ""):
+        bad.append(f"watch: the simulator showed, or no listening state: {listening['title']!r}")
+    if report["watch"]["accepted"]["directory"] != "none" or "240" not in (report["watch"]["accepted"]["dose"] or ""):
+        bad.append(f"watch: phone case {report['watch']['accepted']['directory']} {report['watch']['accepted']['dose']}")
+    twiml = report["watch"]["twiml"]
+    if "<Gather input=\"dtmf\" numDigits=\"1\"" not in twiml["whisper"] or not twiml["answer"].endswith("<Response/>") \
+            or "couldn" in twiml["closing"] or "Thank you" not in twiml["closing"]:
+        bad.append("watch: unexpected transfer TwiML")
+    red = report["redFlag"]["bridging"]
+    if "needs a vet now" not in (red["title"] or "") or "weigh" in (red["title"] or ""):
+        bad.append(f"redFlag: hero {red['title']!r}")
+    idle = report["idle"]
+    for label in ("Answer Line (Demo)", "Via Twilio", "Watch Live Calls"):
+        if label not in idle["buttons"]:
+            bad.append(f"idle: no {label!r} button")
+    if idle["directory"] != "demo" or "Seattle 555 (Simulated Hold)" not in (idle["erText"] or ""):
+        bad.append("idle: demo directory not labelled")
+    return bad
+
+
+def problems(report: dict) -> list[str]:
+    bad = transfer_problems(report)
+    pages = ("rev1", "bridging", "accepted", *TAB_IDS, "care", "sheet", "sheetExported")
+    states = {"idle": report["idle"], **{f"{c}/{k}": report[c][k] for c in CASES for k in pages},
+              **{f"watch/{k}": report["watch"][k] for k in ("listening", "bridging", "accepted", "completed")},
+              **{f"redFlag/{k}": report["redFlag"][k] for k in ("bridging", "accepted", "handoffTab")}}
     for name, probe in states.items():
         if probe["scrollWidth"] > 1280 or probe["scrollHeight"] > 800 or any(probe[k] for k in PROBLEMS):
             bad.append(name)
@@ -451,7 +608,8 @@ def main() -> int:
     DOCS.mkdir(exist_ok=True)
     chrome_port = free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith(PRIVATE_ENV)}
-    env |= {"PAWLINE_DB_PATH": str(TMP / "capture.db"), "LLM_PROVIDER": "mock"}
+    # The vet line only shapes TwiML for the phone leg; nothing is dialed and no Twilio credentials exist here.
+    env |= {"PAWLINE_DB_PATH": str(TMP / "capture.db"), "LLM_PROVIDER": "mock", "ER_VET_NUMBER": VET_LINE}
     server = subprocess.Popen(
         [str(ROOT / ".venv" / "bin" / "uvicorn"), "server.main:app", "--host", "127.0.0.1", "--port", str(port),
          "--workers", "1", "--log-level", "warning"],
@@ -474,6 +632,8 @@ def main() -> int:
         shutil.copyfile(TMP / "biscuit-care.png", DOCS / "screenshot-console.png")
         shutil.copyfile(TMP / "mochi-sheet-exported.png", DOCS / "screenshot-sbar.png")
         shutil.copyfile(TMP / "biscuit-guide.png", DOCS / "screenshot-toxin-guide.png")
+        shutil.copyfile(TMP / "biscuit-bridging.png", DOCS / "screenshot-handoff.png")
+        shutil.copyfile(TMP / "watch-accepted.png", DOCS / "screenshot-live.png")
         if TAB_SHOTS_DIR:
             Path(TAB_SHOTS_DIR).mkdir(parents=True, exist_ok=True)
             for f in (*TMP.glob("*.png"), *TMP.glob("*.pdf")):

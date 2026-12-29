@@ -265,7 +265,7 @@ describe("ToxinMeter projection", () => {
     expect(heroSummary(assessment(), CASE)).toEqual([
       "2 bars of 70% dark chocolate (684 mg theobromine)",
       "Ingested ~16 min ago",
-      "Bay CAS-R1 held at Cascade 24h Vet ER",
+      "Simulated bay CAS-R1 (demo) at Cascade 24h Vet ER",
     ]);
   });
 
@@ -314,11 +314,13 @@ describe("ER clinic strips", () => {
     expect(out.match(/data-testid="clinic"/g)).toHaveLength(3);
     expect(out.match(/data-testid="pin"/g)).toHaveLength(3);
     expect(out).toContain("8 min wait");
+    expect(out).toContain("Demo ER Directory · Seattle 555 (Simulated Hold)");
     expect(out).toContain(">Dialysis<");
-    expect(out).toContain("Bay CAS-R1 · Priority 1");
+    expect(out).toContain("Sim. bay CAS-R1 · P1");
     expect(out).toContain('data-testid="route"');
     expect(out).toContain("Lake Union");
-    expect(out).toContain("Nearest 24h emergency clinics");
+    expect(out).toContain("Seattle 555 (Simulated Hold)");
+    expect(out).toContain("Demo caller");
   });
 
   it("pin labels and route geometry", () => {
@@ -506,9 +508,12 @@ describe("console helpers", () => {
     expect(out).toContain("Preview · Twilio SMS not configured");
     expect(out).toContain("On-call ER vet briefing");
     expect(out).toContain("&lt;Connect action=&quot;/twiml/handoff&quot;&gt;");
-    expect(out).toContain("&lt;Dial&gt;&lt;Number url=&quot;/twiml/whisper&quot;&gt;");
+    expect(out).toContain("&lt;Dial action=&quot;/twilio/dial-status&quot;&gt;");
+    expect(out).toContain("&lt;Number url=&quot;/twilio/vet-whisper&quot;&gt;");
+    expect(out).toContain("&lt;Gather numDigits=&quot;1&quot;&gt;");
     expect(out).toContain("Pawline E R briefing.");
-    expect(out).toContain("Bridging now");
+    expect(out).toContain("Bridging (Whispering Rev 2 to Vet)");
+    expect(out).not.toContain("Vet Pressed 1");
   });
 
   it("transcript strikes through rolled-back speech and tags languages", () => {
@@ -565,13 +570,13 @@ describe("console helpers", () => {
     expect(cat).toContain("Grey and white cat");
   });
 
-  it("voice module: Answer Line when idle, Hang Up + Barge-In on a call, keypad collapses once verified", () => {
+  it("voice module: Answer Line (Demo) when idle, Hang Up + Barge-In on a call, keypad collapses once verified", () => {
     const base = {
       via: "sim" as const, elapsed: 29, progress: IDLE_PROGRESS, micActive: false, tick: 0, pin: EMPTY_PIN, pinEcho: "",
       language: "en-US", notice: null, onAnswer: noop, onHangup: noop, onTwilio: noop, onTalkStart: noop, onTalkEnd: noop, onBargeIn: noop, onKey: noop,
     };
     const idle = html(createElement(VoiceLine, { ...base, line: "idle" }));
-    expect(idle).toContain("Answer Line");
+    expect(idle).toContain("Answer Line (Demo)");
     expect(idle).not.toContain("Barge-In");
     expect(idle.match(/class="key"/g)).toHaveLength(12);
     const live = html(createElement(VoiceLine, { ...base, line: "live", pin: { ...EMPTY_PIN, verified: true }, pinEcho: "••••" }));

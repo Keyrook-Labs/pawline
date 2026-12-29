@@ -169,7 +169,7 @@ export function IntakeSheet({ brief: b, preparedAt, stamp = "Prepared" }: SheetP
                 ))}
               </ol>
             )}
-            <p>{b.arrival.destination}</p>
+            <p className="ip-destination">{b.arrival.destination}</p>
             <p>{b.arrival.transfer}</p>
           </div>
         </section>
@@ -198,7 +198,8 @@ export function IntakeSheet({ brief: b, preparedAt, stamp = "Prepared" }: SheetP
                   </td>
                   <td>{r.exposure}</td>
                   <td>
-                    {r.triage} · <span className="ip-nowrap">bay {r.bay}</span>
+                    {r.triage}
+                    {r.bay && <span className="ip-nowrap"> · sim. bay {r.bay}</span>}
                   </td>
                   <td>{r.change}</td>
                 </tr>
@@ -288,7 +289,7 @@ export function SheetPreview({ brief, onClose, onPrint, copy }: PreviewProps) {
           </SbarActions>
           {saved && (
             <p className="sheet-saved" role="status">
-              Saved {saved}, without phone numbers, tokens or the owner's name.
+              Saved {saved}, without phone numbers, Twilio SIDs, tokens or the owner's name.
             </p>
           )}
           <button type="button" ref={closeRef} className="btn btn-soft" onClick={() => close.current()}>

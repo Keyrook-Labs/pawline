@@ -13,6 +13,8 @@ interface Props {
   health: Record<string, unknown> | null;
   tonesMuted?: boolean;
   onToggleTones?: () => void;
+  /** Owner names on screen: the download is checked for them once more. */
+  owners?: (string | null | undefined)[];
 }
 
 export function frameSummary(f: Frame): string {
@@ -45,8 +47,8 @@ export function Inspector(p: Props) {
     if (!p.sessionId) return;
     setExportMsg("Exporting…");
     try {
-      const res = await downloadAuditLog(p.sessionId, p.consoleKey);
-      setExportMsg(res.ok ? `Saved ${res.filename} (PINs redacted)` : (res.error ?? "Export failed"));
+      const res = await downloadAuditLog(p.sessionId, p.consoleKey, fetch, p.owners ?? []);
+      setExportMsg(res.ok ? `Saved ${res.filename} (PII redacted)` : (res.error ?? "Export failed"));
     } catch (e) {
       setExportMsg(String(e));
     }

@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import time
 from typing import Any, Callable
 
+from . import directory as clinics_dir
 from . import toxicology as tx
 from .config import Settings
 from .db import Database
@@ -50,6 +52,8 @@ TOOL_SCHEMAS: list[dict] = [
                                    "enum": ["petal", "leaf", "flower", "pollen", "vase water"]},
                                    "description": "Plants only: every route the pet had."},
                 "unit": {"type": "string", "description": "bar, oz, g, square, piece, tsp, tablet, extra_strength, grape, raisin, handful, leaf, flower, petal, pollen, mg"},
+                "strength_mg": {"type": "number", "description": "Stated strength of EACH tablet in mg. Pass the number "
+                                "of tablets as amount with unit 'tablet'; never multiply them yourself."},
                 "species": {"type": "string", "enum": ["dog", "cat"]},
                 "weight_kg": {"type": "number"},
                 "weight_lb": {"type": "number"},
@@ -61,7 +65,8 @@ TOOL_SCHEMAS: list[dict] = [
     },
     {
         "name": "find_nearest_er_clinics",
-        "description": "Return the three nearest 24/7 veterinary ERs with live wait times and capabilities.",
+        "description": "Return the veterinary ERs this caller may be told about, with their directory kind. Never say a "
+        "bay or bed is reserved. 'demo' clinics are simulated; 'none' means send the caller to their nearest 24-hour ER.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -72,8 +77,8 @@ TOOL_SCHEMAS: list[dict] = [
     },
     {
         "name": "create_or_update_triage_case",
-        "description": "Open the triage case (Rev 1) holding an ER intake bay, or amend it with a new revision "
-        "and field-by-field diff after the caller corrects information.",
+        "description": "Open the triage case (Rev 1), or amend it with a new revision and field-by-field diff after "
+        "the caller corrects information. It does not reserve anything at a real clinic.",
         "parameters": {
             "type": "object",
             "properties": {"reason": {"type": "string"}},
@@ -87,8 +92,9 @@ TOOL_SCHEMAS: list[dict] = [
     },
     {
         "name": "escalate_er_vet_handoff",
-        "description": "Warm-transfer the caller to the on-call ER veterinarian with a private whisper briefing. "
-        "Use for CRITICAL_ER, seizures, collapse, tremors/shaking or any true-lily exposure in a cat.",
+        "description": "Transfer the caller to the on-call ER veterinarian, who hears a private briefing and presses 1 "
+        "to accept. Use for CRITICAL_ER, seizures, collapse, tremors/shaking, breathing trouble, heavy bleeding, a "
+        "swollen belly, blue gums or any true-lily exposure in a cat.",
         "parameters": {
             "type": "object",
             "properties": {"reason": {"type": "string"}},
@@ -116,12 +122,16 @@ class ToolRunner:
         settings: Settings,
         clock: Callable[[], float] = time.time,
         sms_sender: Callable[[str, str], str] | None = None,
+        directory: list[dict] | None = None,
     ):
         self.session = session
         self.db = db
         self.settings = settings
         self.clock = clock
         self.sms_sender = sms_sender
+        self.directory = clinics_dir.load_directory(settings.clinic_directory) if directory is None else directory
+        if not session.directory:
+            session.directory = clinics_dir.kind_for(self.directory, session.mode, session.person, session.demo)
         self._impl: dict[str, Callable[[dict], dict]] = {
             "lookup_pet_record": self.lookup_pet_record,
             "calculate_toxin_risk": self.calculate_toxin_risk,
@@ -217,6 +227,13 @@ class ToolRunner:
         amount = args.get("amount", s.slots.amount)
         if amount is None and not independent:
             amount = 1
+        unit = args.get("unit") or s.slots.unit
+        if args.get("strength_mg"):
+            size, size_unit = float(args["strength_mg"]), "mg"
+        else:
+            size, size_unit = args.get("size", s.slots.size), args.get("size_unit", s.slots.size_unit)
+        if unit in ("mg", "g", "oz"):
+            size = size_unit = None  # a total is already multiplied
         parts = args.get("exposure_parts")
         if parts is None:
             parts = s.slots.parts
@@ -228,12 +245,14 @@ class ToolRunner:
             symptoms = sorted(s.slots.symptoms)
         result = tx.assess(
             toxin, species, None if weight_kg is None else float(weight_kg),
-            None if amount is None else float(amount), args.get("unit") or s.slots.unit,
+            None if amount is None else float(amount), unit,
             minutes, symptoms, parts=parts, also=[k for k in (*plants, s.slots.other_toxin) if k],
+            size=size, size_unit=size_unit,
         )
         # Keep session slots in sync with what was actually assessed.
         s.slots.toxin, s.slots.species, s.slots.weight_kg = toxin, result["species"], result["weightKg"]
         s.slots.amount, s.slots.unit = result["amount"], result["unit"]
+        s.slots.size, s.slots.size_unit = (size, size_unit) if result["itemSize"] else (None, None)
         s.slots.symptoms = set(result["symptoms"])
         s.slots.parts = result["exposureParts"] or s.slots.parts
         if s.assessment is not None:
@@ -262,24 +281,44 @@ class ToolRunner:
         return toxin
 
     # ----------------------------------------------- find_nearest_er_clinics
+    def _directory_clinics(self) -> list[dict]:
+        kind = self.session.directory_kind
+        if kind == clinics_dir.DEMO:
+            return self.db.clinics()[:3]
+        if kind == clinics_dir.VERIFIED:
+            covered = clinics_dir.covering(self.directory, self.session.person)
+            ranked = sorted(covered, key=lambda c: (c["distance_mi"] is None, c["distance_mi"] or 0))
+            return [{**{k: v for k, v in c.items() if k != "coverage"}, "map_x": None, "map_y": None, "bay_prefix": ""}
+                    for c in ranked[:3]]
+        return []
+
     def find_nearest_er_clinics(self, args: dict) -> dict:
         s = self.session
+        kind = s.directory_kind
         needs_dialysis = bool(args.get("needs_dialysis", (s.assessment or {}).get("needsDialysis", False)))
         needs_oxygen = bool(args.get("needs_oxygen", False))
-        clinics = self.db.clinics()[:3]
+        clinics = self._directory_clinics()
         rec = None
         for c in clinics:
             capable = (not needs_dialysis or c["dialysis"]) and (not needs_oxygen or c["oxygen"])
             c["capable"] = capable
             if capable and rec is None:
                 rec = c
-        rec = rec or clinics[0]
+        rec = rec or (clinics[0] if clinics else None)
         for c in clinics:
             c["recommended"] = c["id"] == rec["id"]
         s.clinics = clinics
         s.recommended_clinic = rec
-        return {"ok": True, "clinics": clinics, "recommendedId": rec["id"], "needsDialysis": needs_dialysis,
-                "needsOxygen": needs_oxygen}
+        result = {"ok": True, "directory": kind, "clinics": clinics, "recommendedId": rec["id"] if rec else None,
+                  "needsDialysis": needs_dialysis, "needsOxygen": needs_oxygen}
+        if kind == clinics_dir.DEMO:
+            result["guidance"] = "Demo directory with invented 555 clinics. Say it is simulated; nothing is reserved."
+        elif kind == clinics_dir.NONE:
+            result["guidance"] = (f"No verified clinic covers this caller. Send them to {clinics_dir.NEAREST_ER} and give "
+                                  f"ASPCA Animal Poison Control, {clinics_dir.APCC_PHONE}.")
+        else:
+            result["guidance"] = "Configured clinic. Nothing is reserved: ask the caller to phone ahead."
+        return result
 
     # ------------------------------------------ create_or_update_triage_case
     def _case_fields(self, case_id: str, revision: int) -> dict:
@@ -287,11 +326,17 @@ class ToolRunner:
         a = s.assessment
         if a is None:
             raise ToolError("run calculate_toxin_risk first")
-        clinic = s.recommended_clinic or (self.db.clinics()[0])
         tier = tx.Tier(a["tier"])
         priority = tx.TIER_PRIORITY[tier]
-        num = int(case_id.split("-")[1])
-        bay = f"{clinic['bay_prefix']}-R1" if priority == "P1" else f"{clinic['bay_prefix']}-B{num % 9 + 1}"
+        kind = s.directory_kind
+        if kind != clinics_dir.NONE and s.recommended_clinic is None:
+            self.find_nearest_er_clinics({})
+        clinic = s.recommended_clinic if kind != clinics_dir.NONE else None
+        clinic = clinic or {"id": "none", "name": "Nearest 24-hour emergency vet", "address": "", "phone": ""}
+        bay = ""
+        if kind == clinics_dir.DEMO:  # only the invented demo directory has "bays", and they are labelled simulated
+            num = int(case_id.split("-")[1])
+            bay = f"{clinic['bay_prefix']}-R1" if priority == "P1" else f"{clinic['bay_prefix']}-B{num % 9 + 1}"
         pet = s.pet or {}
         # A second animal, or a true lily since renamed: the vet still needs to hear about the earlier report.
         earlier = next((r["data"] for r in s.revisions if r["data"]["species"] != a["species"]
@@ -321,12 +366,15 @@ class ToolRunner:
             "minutesSinceIngestion": a["minutesSinceIngestion"],
             "minutesReported": s.slots.minutes_ago,
             "symptoms": ", ".join(a["symptoms"]) or "none reported",
+            "erDirectory": kind,
             "erClinicId": clinic["id"],
             "erClinicName": clinic["name"],
             "erClinicAddress": clinic["address"],
+            "erClinicPhone": clinic.get("phone", "") if kind == clinics_dir.VERIFIED else "",
             "erBayCode": bay,
             "erBayPriority": priority,
-            "status": "HANDOFF_PENDING" if tier == tx.Tier.CRITICAL_ER else "HOLDING_BAY",
+            "status": ("HANDOFF_PENDING" if tier == tx.Tier.CRITICAL_ER else
+                       "HOLDING_BAY" if kind == clinics_dir.DEMO else "OPEN"),
             "language": s.language,
             "verified": s.pet is not None,
         }
@@ -428,8 +476,7 @@ class ToolRunner:
                 f"{a['toxinNameEs']}: {c['amount']}",
                 dose,
                 f"{'Contacto' if plant else 'Ingerido'} {when}",
-                f"{'Vaya a' if go else 'Urgencias más cercanas'}: {c['erClinicName']}, {c['erClinicAddress']} · "
-                f"Bahía {c['erBayCode']} ({c['erBayPriority']})",
+                _care_route(c, go, es=True),
                 "NO: inducir vómito sin indicación del vet; NO dar comida, leche ni medicinas.",
                 "Lleve el envoltorio. Ayuda educativa, no diagnóstico veterinario.",
             ]
@@ -455,8 +502,7 @@ class ToolRunner:
                 f"{a['toxinName']}: {c['amount']}",
                 dose,
                 f"{'Exposed' if plant else 'Ingested'} {when}" + (f" · signs: {c['symptoms']}" if a["symptoms"] else ""),
-                f"{'Go to' if go else 'Nearest ER'}: {c['erClinicName']}, {c['erClinicAddress']} · Bay {c['erBayCode']} "
-                f"({c['erBayPriority']})",
+                _care_route(c, go, es=False),
                 "Do NOT induce vomiting unless a vet tells you to. No food, milk or human meds.",
                 "Bring the wrapper. Educational triage aid, not a DVM diagnosis.",
             ]
@@ -511,7 +557,7 @@ class ToolRunner:
 
     # ---------------------------------------------- escalate_er_vet_handoff
     def whisper_script(self) -> str:
-        return build_whisper(self.session.case, self.session.language)
+        return build_whisper(self.session.case, self.session.language, session=self.session)
 
     def escalate_er_vet_handoff(self, args: dict) -> dict:
         s = self.session
@@ -527,65 +573,133 @@ class ToolRunner:
             "language": s.language,
             "summary": reason,
         }
+        signs = sorted(s.slots.symptoms & tx.CRITICAL_SIGNS)
+        if args.get("red_flag"):
+            signs.append(str(args["red_flag"])[:40])
         if c is not None:
             c["status"] = "HANDOFF"
+        elif signs:
+            toxin = tx.TOXINS.get(s.slots.toxin or "")
+            s.red_flag = {
+                "signs": signs, "species": s.slots.species, "weightKg": s.slots.weight_kg,
+                "toxin": s.slots.toxin, "toxinName": toxin.name if toxin else None,
+                "petName": (s.pet or {}).get("name"), "at": self.clock(),
+            }
+        now = self.clock()
         handoff = {
             "reason": reason,
             "caseId": handoff_data["caseId"],
             "revision": handoff_data["revision"],
-            "vetLine": _mask(self.settings.er_vet_number) or "simulated on-call DVM",
-            "whisper": build_whisper(c, s.language, reason),
+            "vetLine": _mask(self.settings.er_vet_number)
+            or ("simulated on-call DVM" if s.mode == "sim" else "no vet line configured"),
+            "whisper": build_whisper(c, s.language, reason, session=s),
             "handoffData": handoff_data,
             "connectAction": "/twiml/handoff",
             "status": "bridging",
-            "at": self.clock(),
+            "at": now,
+            "events": [{"status": "bridging", "at": now}],
+            "acceptedAt": None,
+            "acceptedRevision": None,
+            "revisionMatched": None,
         }
+        s.handoff_token = secrets.token_urlsafe(16)
         s.handoff = handoff
         s.transfer_pending = False
         s.status = "handoff"
         return {"ok": True, **handoff}
 
 
-def build_whisper(case: dict | None, language: str = "en-US", reason: str | None = None) -> str:
-    """Private briefing played only to the on-call ER veterinarian before bridging."""
+def _care_route(c: dict, go: bool, es: bool) -> str:
+    """Where the owner should go. Invented demo clinics are labelled; a real caller never gets a made-up address."""
+    kind, priority = c.get("erDirectory", clinics_dir.DEMO), c["erBayPriority"]
+    name, address = c["erClinicName"], c["erClinicAddress"]
+    apcc = clinics_dir.APCC_PHONE
+    if kind == clinics_dir.NONE:
+        if es:
+            start = "Vaya YA" if go else "Si empeora, vaya"
+            return (f"{start} al hospital veterinario de urgencias 24 h más cercano ({priority}).\n"
+                    f"ASPCA Control de Envenenamientos: {apcc} (puede tener costo).")
+        start = "Go NOW" if go else "If anything changes, go"
+        return (f"{start} to your nearest 24-hour emergency animal hospital ({priority}).\n"
+                f"ASPCA Animal Poison Control: {apcc} (fee may apply).")
+    if kind == clinics_dir.VERIFIED:
+        phone = f", {c['erClinicPhone']}" if c.get("erClinicPhone") else ""
+        if es:
+            return (f"{'Vaya a' if go else 'Urgencias'}: {name}, {address}{phone} ({priority}). "
+                    "No hay cama reservada: llame en camino.")
+        return f"{'Go to' if go else 'Nearest ER'}: {name}, {address}{phone} ({priority}). No bay is reserved: call on the way."
+    if es:
+        return (f"DIRECTORIO DE DEMOSTRACIÓN · {'Vaya a' if go else 'Urgencias'}: {name}, {address}\n"
+                f"Bahía simulada {c['erBayCode']} ({priority}): nada está reservado.")
+    return (f"DEMO DIRECTORY · {'Go to' if go else 'Nearest ER'}: {name}, {address}\n"
+            f"Simulated bay {c['erBayCode']} ({priority}): nothing is reserved.")
+
+
+_TIER_WORDS = {"CRITICAL_ER": "critical", "URGENT_ER": "urgent", "VET_CALLBACK": "vet callback",
+               "SAFE_MONITOR": "monitor at home"}
+ACCEPT_PROMPT = "Press 1 to accept and join the pet owner now."
+
+
+def build_whisper(case: dict | None, language: str = "en-US", reason: str | None = None,
+                  session: CallSession | None = None) -> str:
+    """The private briefing the on-call ER veterinarian hears before pressing 1 to join the owner.
+
+    Short on purpose: the owner is waiting. It opens with revision, patient, dose and tier; the full SBAR is on screen.
+    """
+    spanish = ["Owner is speaking Spanish."] if language.lower().startswith("es") else []
     if not case:
-        return (
-            "Pawline E R briefing. Unverified caller with a pet in active distress"
-            + (f": {reason}." if reason else ".")
-            + " No dose calculated yet. Connecting the owner now."
-        )
-    breed = f", {case['breed']}" if case.get("breed") else ""
-    pet = case.get("petName")
-    who = f"{pet}{breed}, {case['species']}" if pet else f"Unverified {case['species']}{breed}"
-    minutes = case.get("minutesSinceIngestion")
-    when = f"about {minutes:.0f} minutes ago" if minutes is not None else "time unknown"
-    weight = "weight not reported" if case.get("weightKg") is None else f"{case['weightKg']} kilograms"
-    parts = [
-        f"Pawline E R briefing. Case {case['caseId'].replace('-', ' ')}, revision {case['revision']}, {case['tier'].replace('_', ' ')}.",
-        f"{who}, {weight}.",
-    ]
+        slots = session.slots if session else None
+        pet = (session.pet or {}) if session else {}
+        flagged = (session.red_flag or {}).get("signs") if session else None
+        signs = flagged or (sorted(slots.symptoms & tx.CRITICAL_SIGNS) if slots else [])
+        if signs and slots:
+            weight = f"{slots.weight_kg:g} kilogram " if slots.weight_kg else ""
+            species = slots.species or "pet"
+            who = f"{pet['name']}, " if pet.get("name") else ""
+            parts = [f"Pawline urgent triage handoff: {who}{weight}{species}{'' if weight else ', weight not reported'}.",
+                     "Possible large overdose, quantity unknown." if signs == ["large overdose"] else
+                     f"Active {', '.join(signs)}."]
+            if slots.toxin:
+                parts.append(f"Reported exposure: {tx.TOXINS[slots.toxin].name}, dose not calculated.")
+            if not pet:
+                parts.append("Unverified caller.")
+        else:
+            parts = ["Pawline urgent triage handoff. Unverified caller with a pet in active distress"
+                     + (f": {reason}." if reason else "."), "No dose calculated yet."]
+        if pet.get("allergies"):
+            parts.append(f"Allergy: {pet['allergies']}.")
+        return " ".join([*parts, *spanish, ACCEPT_PROMPT])
+
     toxin = case.get("toxin")
+    weight = "weight not reported" if case.get("weightKg") is None else f"{case['weightKg']:g} kilogram"
+    patient = f"{case['species']}, {weight}" if case.get("weightKg") is None else f"{weight} {case['species']}"
+    tier = f"{_TIER_WORDS.get(case['tier'], case['tier'])} tier"
+    dose = "" if case.get("doseMgKg") is None else f"{case['doseMgKg']:g} milligrams per kilogram {case['toxinName']}, "
+    parts = [f"Pawline urgent triage handoff, revision {case['revision']}: {patient}, {dose}{tier}."]
+    if not dose:  # any exposure counts: name it instead of a number
+        name = case["toxinName"]
+        parts.append(f"{name[0].upper()}{name[1:]} exposure: {case['amount']}, dose independent.")
+    pet = case.get("petName")
+    parts.append(f"{pet}, {case['breed']}." if pet and case.get("breed") else f"{pet}." if pet else
+                 "Unverified caller: weight is owner reported.")
+    minutes = case.get("minutesSinceIngestion")
+    when = "time unknown" if minutes is None else f"about {minutes:.0f} minutes ago"
     if case.get("doseMgKg") is None:
-        name = case["toxinName"][0].upper() + case["toxinName"][1:]
-        label, clock = (f"{name} exposure", "first contact") if tx.is_plant(toxin) else (name, "ingested")
-        parts.append(f"{label}: {case['amount']}, dose independent, {clock} {when}.")
+        parts.append(f"{'First contact' if tx.is_plant(toxin) else 'Ingested'} {when}.")
     else:
-        parts.append(
-            f"{case['toxinName']}, {case['amount']}, {case['totalMg']:.0f} milligrams {case['compound']}, "
-            f"{case['doseMgKg']} milligrams per kilogram, ingested {when}."
-        )
+        parts.append(f"{case['amount']}, {case['totalMg']:.0f} milligrams, ingested {when}.")
+    if case.get("symptoms") and case["symptoms"] != "none reported":
+        parts.append(f"Signs: {case['symptoms']}.")
     if toxin == "xylitol" and (case.get("doseMgKg") or 0) >= 100:
-        liver = " and the 500 liver line" if case["doseMgKg"] >= 500 else ""
-        parts.append(f"Above the Merck 100 milligram per kilogram hypoglycemia line{liver}: check glucose, give dextrose.")
-    parts.append(f"Signs: {case['symptoms']}.")
-    if toxin == "lilies" and case["species"] == "cat":
-        parts.append("Plan: decontamination, then I V fluid diuresis for 48 to 72 hours with daily renal values.")
+        parts.append("Check glucose and give dextrose.")
+    elif toxin == "lilies" and case["species"] == "cat":
+        parts.append("Plan: decontaminate, then I V fluids 48 to 72 hours.")
     elif toxin == tx.VALLEY_LILY:
-        parts.append("Plan: decontaminate only if no signs, monitor rhythm and potassium, digoxin Fab if needed.")
+        parts.append("Plan: monitor rhythm and potassium, digoxin Fab if needed.")
     elif toxin in tx.OXALATE_LILIES:
-        parts.append("Not a true lily, so no kidney protocol: rinse the mouth and watch the airway.")
+        parts.append("Not a true lily: no kidney protocol, watch the airway.")
     elif toxin == "peruvian_lily":
-        parts.append("Not a true lily, so no kidney protocol: supportive care and confirm the plant.")
+        parts.append("Not a true lily: supportive care, confirm the plant.")
     if case.get("alsoReported"):
         parts.append("Caller also named: " + ", ".join(case["alsoReported"]) + ".")
     if case.get("earlierExposure"):
@@ -594,11 +708,7 @@ def build_whisper(case: dict | None, language: str = "en-US", reason: str | None
         parts.append(f"Allergy: {case['allergies']}.")
     if case.get("chronic"):
         parts.append(f"Chronic: {case['chronic']}.")
-    parts.append(f"Bay {case['erBayCode']} held at {case['erClinicName']}.")
-    if language.lower().startswith("es"):
-        parts.append("Owner is speaking Spanish.")
-    parts.append("Connecting the owner now.")
-    return " ".join(parts)
+    return " ".join([*parts, *spanish, ACCEPT_PROMPT])
 
 
 def tool_schemas_anthropic() -> list[dict]:

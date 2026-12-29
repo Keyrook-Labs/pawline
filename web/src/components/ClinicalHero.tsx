@@ -1,7 +1,7 @@
 import {
   DEFAULT_BANDS, TIER_PRIORITY, TIER_TONE, bandAt, projectBands, scaleMaxFor, sentenceCase, spectrumGradient, tierHeadline, ticksFor, valueToX,
 } from "../lib/meter";
-import type { Assessment, CaseData, Pet } from "../lib/types";
+import type { Assessment, CaseData, Pet, RedFlag } from "../lib/types";
 
 interface Props {
   assessment: Assessment | null;
@@ -9,6 +9,9 @@ interface Props {
   pet: Pet | null;
   previousDose?: number | null;
   previousRevision?: number | null;
+  redFlag?: RedFlag | null;
+  /** Watching the phone feed with no call yet. */
+  listening?: boolean;
 }
 
 export function fmtDose(n: number): string {
@@ -40,8 +43,22 @@ export function heroSummary(a: Assessment | null, c: CaseData | null): string[] 
   ];
   const mins = a.minutesSinceIngestion ?? c?.minutesSinceIngestion ?? null;
   if (mins !== null && Number.isFinite(mins)) parts.push(`${lily ? "First contact" : "Ingested"} ~${Math.max(0, Math.round(mins))} min ago`);
-  if (c?.erBayCode && c.erClinicName) parts.push(`Bay ${c.erBayCode} held at ${c.erClinicName}`);
+  const directory = c?.erDirectory ?? "demo";
+  if (c && directory === "none") parts.push("Nearest 24h ER · no clinic reserved");
+  else if (c && directory === "verified") parts.push(`${c.erClinicName} · no bay reserved`);
+  else if (c?.erBayCode && c.erClinicName) parts.push(`Simulated bay ${c.erBayCode} (demo) at ${c.erClinicName}`);
   return parts;
+}
+
+export const LISTENING_TITLE = "Listening for live Twilio PSTN calls...";
+
+/** The headline facts for a transfer made before any dose: the sign, then what is known. */
+export function redFlagSummary(r: RedFlag): string[] {
+  return [
+    `Red flag: ${r.signs.join(", ")}`,
+    r.toxinName ? `${r.toxinName} reported` : "Exposure not yet known",
+    "Transferred without waiting for weight or amount",
+  ];
 }
 
 export function emesisCallout(a: Assessment | null): { text: string; crit: boolean } | null {
@@ -50,28 +67,41 @@ export function emesisCallout(a: Assessment | null): { text: string; crit: boole
   const blocked = e.contraindications.filter((x) => !x.startsWith("Hydrogen")).length > 0;
   if (blocked) return { text: "Emesis contraindicated", crit: true };
   if (a.species === "cat") return { text: "No home emesis · vet decontamination only", crit: true };
-  if (e.vetMayConsider) return { text: `Emesis vet-directed only · ${e.windowRemainingMin ?? "?"} min window`, crit: false };
+  if (e.vetMayConsider) {
+    const window = e.windowRemainingMin === null ? "time eaten unknown" : `${e.windowRemainingMin} min window`;
+    return { text: `Emesis vet-directed only · ${window}`, crit: false };
+  }
   return { text: "Do not induce vomiting at home", crit: false };
 }
 
-export function ClinicalHero({ assessment: a, caseData: c, pet, previousDose = null, previousRevision = null }: Props) {
-  const tier = c?.tier ?? a?.tier ?? null;
+export function ClinicalHero({
+  assessment: a, caseData: c, pet, previousDose = null, previousRevision = null, redFlag = null, listening = false,
+}: Props) {
+  // A red flag outranks a half-known case: it is critical whether or not a dose was ever computed.
+  const red = redFlag && !a ? redFlag : null;
+  const tier = c?.tier ?? a?.tier ?? (red ? "CRITICAL_ER" : null);
   const tone = tier ? TIER_TONE[tier] : "idle";
-  const name = c?.petName ?? pet?.name ?? null;
+  const name = c?.petName ?? pet?.name ?? red?.petName ?? null;
   const rev = c?.revision ?? a?.revision ?? null;
-  const summary = heroSummary(a, c);
+  const summary = red ? redFlagSummary(red) : heroSummary(a, c);
   const emesis = emesisCallout(a);
 
   let title: string;
-  if (tier) title = tierHeadline(tier, name);
+  if (red) title = `${name ?? (red.species ? `Your ${red.species}` : "This pet")} needs a vet now`;
+  else if (tier) title = tierHeadline(tier, name);
   else if (pet) title = `${pet.name}'s record is open`;
+  else if (listening) title = LISTENING_TITLE;
   else title = "Ready for the next caller";
 
-  const pill = tier
-    ? [TIER_PRIORITY[tier], c ? `Case ${c.caseId}` : "Case pending", rev ? `Rev ${rev}` : null].filter(Boolean).join(" · ")
-    : pet
-      ? "Record verified · Listening for the exposure"
-      : "No active case · Line idle";
+  const pill = red
+    ? "P1 · Red-flag transfer"
+    : tier
+      ? [TIER_PRIORITY[tier], c ? `Case ${c.caseId}` : "Case pending", rev ? `Rev ${rev}` : null].filter(Boolean).join(" · ")
+      : pet
+        ? "Record verified · Listening for the exposure"
+        : listening
+          ? "Phone calls only · simulator hidden"
+          : "No active case · Line idle";
 
   return (
     <section className="hero" aria-label="Clinical summary">
@@ -86,9 +116,9 @@ export function ClinicalHero({ assessment: a, caseData: c, pet, previousDose = n
       <div className="hero-row">
         <div className="figure">
           <span className="figure-num" data-testid="dose">
-            {a ? (a.anyExposure || a.doseMgKg === null ? "Any" : fmtDose(a.doseMgKg)) : "—"}
+            {red ? "Now" : a ? (a.anyExposure || a.doseMgKg === null ? "Any" : fmtDose(a.doseMgKg)) : "—"}
           </span>
-          <span className="figure-unit">{a && isDoseIndependent(a) ? "exposure" : "mg/kg"}</span>
+          <span className="figure-unit">{red ? "vet transfer" : a && isDoseIndependent(a) ? "exposure" : "mg/kg"}</span>
         </div>
         <div className="hero-summary">
           {summary.length ? (
@@ -104,7 +134,9 @@ export function ClinicalHero({ assessment: a, caseData: c, pet, previousDose = n
             <p className="hero-lede muted">
               {pet
                 ? `Pawline is listening for what ${pet.name} ate and when. The dose is computed from the ${pet.weightLb} lb record weight.`
-                : "Answer the line to begin. Pawline converts what the pet ate into a mg/kg dose and holds an ER bay when it crosses a threshold."}
+                : listening
+                  ? "Dial the Pawline number from a real phone. The call appears here as it happens, dose, case and vet transfer included."
+                  : "Answer the line to begin. Pawline converts what the pet ate into a mg/kg dose and transfers to a vet when it crosses a threshold."}
             </p>
           )}
           {a && (

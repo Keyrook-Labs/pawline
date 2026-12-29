@@ -67,6 +67,9 @@ class Slots:
     toxin: str | None = None
     amount: float | None = None
     unit: str | None = None
+    size: float | None = None  # stated strength or weight of each item counted by ``amount``
+    size_unit: str | None = None
+    at_least: bool = False  # a strength was given without a count: one item is assumed, and the caller is told
     minutes_ago: float | None = None
     reported_at: float | None = None
     symptoms: set[str] = field(default_factory=set)
@@ -88,6 +91,7 @@ class CallSession:
     demo: bool = False
     caller: str | None = None
     called: str | None = None
+    outbound: bool = False  # Pawline dialed out, so ``called`` is the person on the line
     language: str = "en-US"
     status: str = "active"  # active | handoff | ended
     started_at: float = field(default_factory=time.time)
@@ -107,6 +111,11 @@ class CallSession:
     revisions: list[dict] = field(default_factory=list)
     sms: list[dict] = field(default_factory=list)
     handoff: dict | None = None
+    # Twilio webhooks find the handoff by this capability; it never leaves the server except in their URLs.
+    handoff_token: str | None = None
+    red_flag: dict | None = None  # a life-threatening sign that was transferred before any dose could be computed
+    # Which clinic list this caller may be told about: "demo" (seeded), "verified" (configured) or "none".
+    directory: str = ""
     # A cat's lily case is open and the warm transfer is owed after one exposure-history question.
     transfer_pending: bool = False
 
@@ -123,6 +132,16 @@ class CallSession:
         if self.caller and re.fullmatch(r"\+?[0-9]{7,15}", self.caller) and self.mode == "twilio":
             return f"caller:{self.caller}"
         return f"session:{self.session_id}"
+
+    @property
+    def person(self) -> str | None:
+        """The phone number of the human on the line."""
+        return self.called if self.outbound else self.caller
+
+    @property
+    def directory_kind(self) -> str:
+        """A phone caller is never offered the seeded demo clinics, even if nothing set this yet."""
+        return self.directory or ("none" if self.mode == "twilio" else "demo")
 
     @property
     def is_spanish(self) -> bool:
@@ -226,6 +245,8 @@ class CallSession:
             "sms": self.sms,
             "handoff": self.handoff,
             "transferPending": self.transfer_pending,
+            "redFlag": self.red_flag,
+            "directory": self.directory_kind,
             "transcript": self.transcript,
             "tools": self.tools,
             "frames": self.frames[-80:],

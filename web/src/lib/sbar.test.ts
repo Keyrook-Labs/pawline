@@ -93,7 +93,7 @@ describe("SBAR · single-toxin case (Rev 1)", () => {
       "Biscuit · dog · Golden Retriever · 18.0 kg (39.7 lb)",
       "3 bars of 70% dark chocolate ingested ~15 min ago · signs: none reported",
     ]);
-    expect(lines(brief, "B")).toEqual(["Owner Maya Chen · verified clinic record (PIN) · 11 months", "Allergies: Sulfa drugs · chronic: none on file"]);
+    expect(lines(brief, "B")).toEqual(["Owner on file (name withheld) · verified clinic record (PIN) · 11 months", "Allergies: Sulfa drugs · chronic: none on file"]);
   });
 
   it("shows the engine's own dose arithmetic with the band and threshold source", () => {
@@ -110,9 +110,9 @@ describe("SBAR · single-toxin case (Rev 1)", () => {
 
   it("routes to the held bay with a labelled drive estimate", () => {
     expect(lines(brief, "R")).toEqual([
-      "Lake Union 24/7 Pet ER, 1420 Fairview Ave N · bay LKU-B6 (P2)",
+      "DEMO directory · Lake Union 24/7 Pet ER, 1420 Fairview Ave N · simulated bay LKU-B6 (P2)",
       "ETA ~7 min drive (3.1 mi at 25 mph est.) · intake wait ~8 min",
-      "Owner en route; bay held for intake",
+      "Owner en route; demo bay is simulated, nothing is reserved",
     ]);
     expect(brief.flags).toEqual([NO_EMESIS_FLAG, "Allergy on file: Sulfa drugs. Check before prescribing."]);
   });
@@ -174,7 +174,10 @@ describe("SBAR · safety flags and edge cases", () => {
       "Lily nephrotoxin (cat): dose-independent, any exposure counts",
       "Any part is an emergency for cats. Source: published veterinary toxicology reference values.",
     ]);
-    expect(lines(b, "R")).toEqual(["Lake Union 24/7 Pet ER, 1420 Fairview Ave N · bay LKU-R1 (P1)", "Owner en route; bay held for intake"]);
+    expect(lines(b, "R")).toEqual([
+      "DEMO directory · Lake Union 24/7 Pet ER, 1420 Fairview Ave N · simulated bay LKU-R1 (P1)",
+      "Owner en route; demo bay is simulated, nothing is reserved",
+    ]);
     expect(b.flags).toEqual([NO_EMESIS_FLAG, LATE, PEROXIDE, "Unverified caller: weight is owner-reported; re-weigh on intake."]);
   });
 

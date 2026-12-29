@@ -10,6 +10,7 @@ export default defineConfig({
     proxy: {
       "/api": backend,
       "/twiml": backend,
+      "/twilio": backend,
       "/ws": { target: backend.replace(/^http/, "ws"), ws: true },
     },
   },

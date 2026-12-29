@@ -60,6 +60,8 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
     revisions: arr(s.revisions),
     sms: arr(s.sms),
     handoff: obj(s.handoff),
+    redFlag: obj(s.redFlag),
+    directory: s.directory === "none" || s.directory === "verified" ? s.directory : mode === "twilio" ? "none" : "demo",
     transcript,
     tools: arr(s.tools),
     frames: arr(s.frames),

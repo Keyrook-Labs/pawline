@@ -73,8 +73,8 @@ describe("intake sheet · Biscuit (dog, chocolate)", () => {
 
   it("gives the incoming ER ETA and the owner checklist", () => {
     expect(b.arrival.eta).toBe("ETA ~7 min");
-    expect(b.arrival.detail).toBe("3.1 mi at 25 mph est. · intake wait ~8 min");
-    expect(b.arrival.destination).toBe("Lake Union 24/7 Pet ER, 1420 Fairview Ave N · bay LKU-R1 (P1)");
+    expect(b.arrival.detail).toBe("Demo · 3.1 mi at 25 mph est. · intake wait ~8 min");
+    expect(b.arrival.destination).toBe("DEMO directory · Lake Union 24/7 Pet ER, 1420 Fairview Ave N · simulated bay LKU-R1 (P1)");
     expect(b.checklist.do).toContain("Bring the wrapper or packaging.");
     expect(b.checklist.dont).toContain("Do not induce vomiting unless a vet tells you to.");
     expect(homeEmesisAdvice([...b.checklist.do, ...b.flags].join("\n"))).toEqual([]);
@@ -229,7 +229,7 @@ describe("Mochi on the console", () => {
     expect(hero).toContain(">Any<");
     expect(hero).not.toContain("mg/kg");
     expect(heroSummary(assessment, c)).toEqual([
-      "True lily: 1 petal + vase water", "First contact ~30 min ago", "Bay MVS-R1 held at Metro Veterinary Specialists",
+      "True lily: 1 petal + vase water", "First contact ~30 min ago", "Simulated bay MVS-R1 (demo) at Metro Veterinary Specialists",
     ]);
     expect(emesisCallout(assessment)).toEqual({ text: "No home emesis · vet decontamination only", crit: true });
   });
@@ -242,11 +242,12 @@ describe("Mochi on the console", () => {
     expect(card).not.toContain("Amount eaten");
   });
 
-  it("says the bay is held while the vet transfer is still owed", () => {
+  it("says the vet transfer is next while it is still owed, without claiming a bay", () => {
     const rev1 = CASES.mochi.rev1;
     expect(rev1.case!.status).toBe("HANDOFF_PENDING");
     const card = html(createElement(CaseCard, { caseData: rev1.case, pet: rev1.pet, assessment: rev1.assessment, revisions: rev1.revisions }));
-    expect(card).toContain("Rev 1 · bay held");
+    expect(card).toContain("Rev 1 · vet next");
+    expect(card).not.toContain("bay held");
     expect(card).not.toContain("handoff pending");
   });
 

@@ -2,12 +2,14 @@
  * The 4-step clinical journey shown above the console:
  * 1 Species & Intake → 2 Toxin / Dose Eval → 3 Barge-in Re-check → 4 ER SBAR Handoff.
  *
- * Pure function of the server snapshot, so the bar can never claim a step the engine hasn't done.
+ * Pure function of the server snapshot, so the bar can never claim a step the engine hasn't done. The handoff is checked
+ * off only once the vet has accepted: ringing the vet is not a handoff.
  */
-import type { Assessment, CaseData, Handoff, Pet, Snapshot } from "./types";
+import { transferPhase } from "./transfer";
+import type { Assessment, CaseData, Handoff, Pet, RedFlag, Snapshot } from "./types";
 
 export type StepKey = "intake" | "eval" | "recheck" | "handoff";
-export type StepState = "done" | "current" | "upcoming" | "skipped";
+export type StepState = "done" | "current" | "upcoming" | "skipped" | "failed";
 
 export interface JourneyStep {
   n: number;
@@ -31,15 +33,17 @@ export interface JourneyInput {
   caseData: CaseData | null;
   handoff: Handoff | null;
   transferPending?: boolean;
+  redFlag?: RedFlag | null;
 }
 
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-export function journeySteps({ pet, slots, assessment: a, caseData: c, handoff, transferPending }: JourneyInput): JourneyStep[] {
-  const species = c?.species ?? a?.species ?? pet?.species ?? slots?.species ?? null;
+export function journeySteps(input: JourneyInput): JourneyStep[] {
+  const { pet, slots, assessment: a, caseData: c, handoff, transferPending, redFlag } = input;
+  const species = c?.species ?? a?.species ?? pet?.species ?? slots?.species ?? redFlag?.species ?? null;
   const kg = c?.weightKg ?? a?.weightKg ?? pet?.weightKg ?? slots?.weightKg ?? null;
-  // A dose-independent toxin opens a case without a weight, so a case always completes intake.
-  const intake = !!c || (!!species && kg !== null);
+  // A dose-independent toxin opens a case without a weight, so a case always completes intake. A red flag never waits.
+  const intake = !!c || !!redFlag || (!!species && kg !== null);
   const evaluated = !!a && !!c;
   const rechecked = (c?.revision ?? 0) >= 2;
   const handedOff = !!handoff;
@@ -57,9 +61,10 @@ export function journeySteps({ pet, slots, assessment: a, caseData: c, handoff, 
 
   let last: StepState = "upcoming";
   let lastDetail = "";
-  if (handedOff) {
-    last = "done";
-    lastDetail = "Bridging";
+  if (handoff) {
+    const phase = transferPhase(handoff.status);
+    last = phase === "connected" ? "done" : phase === "failed" ? "failed" : "current";
+    lastDetail = handoff.status === "completed" ? "Completed" : phase === "connected" ? "Vet accepted" : phase === "failed" ? "Not connected" : "Bridging";
   } else if (evaluated && !needsEr) {
     last = "skipped";
     lastDetail = "No ER visit";
@@ -69,9 +74,10 @@ export function journeySteps({ pet, slots, assessment: a, caseData: c, handoff, 
     lastDetail = transferPending ? "Vet next" : "Sheet ready";
   }
 
+  const redOnly = !!redFlag && !evaluated;
   return [
     step(1, "intake", intake ? "done" : "current", intakeDetail),
-    step(2, "eval", evaluated ? "done" : intake ? "current" : "upcoming", evalDetail),
+    step(2, "eval", evaluated ? "done" : redOnly ? "skipped" : intake ? "current" : "upcoming", redOnly ? "Red flag" : evalDetail),
     step(3, "recheck", recheck, rechecked ? `Rev ${c!.revision}` : recheck === "current" ? "Listening" : ""),
     step(4, "handoff", last, lastDetail),
   ];

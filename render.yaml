@@ -33,6 +33,8 @@ services:
         sync: false
       - key: ER_VET_NUMBER
         sync: false
+      - key: PAWLINE_CLINIC_DIRECTORY_JSON
+        sync: false
       - key: CONSOLE_API_KEY
         generateValue: true
       - key: ANTHROPIC_API_KEY

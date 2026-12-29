@@ -4,12 +4,15 @@
  *
  * The replay is not a recording: it drives the live `/ws/relay?sim=1&demo=1` socket with the same
  * ConversationRelay frames a caller would produce (DTMF PIN, a spoken report, then a mid-sentence
- * barge-in). The backend gives demo sessions their own in-memory store, so a replay never touches
- * visitor sessions, case numbers or the operator's `live` feed.
+ * barge-in). It ends with the simulated vet hearing the Rev 2 whisper and pressing 1, through the same
+ * server state machine Twilio drives. The backend gives demo sessions their own in-memory store, so a
+ * replay never touches visitor sessions, case numbers or the operator's live feeds.
  *
  * tests/test_pawline.py reads the DEMO_* and MOCHI_* strings from this file and replays them against
  * /ws/relay to prove parity, so keep them plain string literals.
  */
+
+import { transferPhase } from "./transfer";
 
 export const DEMO_PIN = "2409";
 export const DEMO_REPORT = "Biscuit just ate three bars of 70% dark chocolate about 15 minutes ago.";
@@ -114,7 +117,9 @@ export const DEMO_TIMING = {
   rev1HeardMs: 4600, // how long the caller listens to Rev 1 before cutting in
   transcriptLeadMs: 1100, // show the transcript just before the cut-in so the rollback is visible
   rev2LimitMs: 6000,
-  rollbackHoldMs: 2800,
+  rollbackHoldMs: 800, // the handoff tab, "Bridging (Whispering Rev 2 to Vet)"
+  whisperMs: 2200, // the vet listens before pressing 1
+  acceptLimitMs: 6000,
 } as const;
 
 export interface DemoDriver {
@@ -128,6 +133,10 @@ export interface DemoDriver {
   speaking(): boolean;
   pinVerified(): boolean;
   revision(): number;
+  /** The transfer's status, or null before there is one. */
+  handoffStatus(): string | null;
+  /** The simulated vet presses 1. */
+  vetAccepts(): void;
   sleep(ms: number): Promise<void>;
 }
 
@@ -179,7 +188,15 @@ export async function runDemoReplay(
   if (!(await waitFor(() => d.revision() >= 2, t.rev2LimitMs))) return "cancelled";
   if (!(await pause(t.rollbackHoldMs))) return "cancelled";
   d.showTab("handoff");
-  return d.revision() >= 2 ? "complete" : "failed";
+
+  // 4 · The vet hears the Rev 2 whisper and presses 1. Only then is the handoff done.
+  if (!(await waitFor(() => d.handoffStatus() !== null, t.acceptLimitMs))) return "cancelled";
+  if (d.handoffStatus() === null) return "failed";
+  if (!(await pause(t.whisperMs))) return "cancelled";
+  d.vetAccepts();
+  const accepted = () => transferPhase(d.handoffStatus()) === "connected";
+  if (!(await waitFor(accepted, t.acceptLimitMs))) return "cancelled";
+  return d.revision() >= 2 && accepted() ? "complete" : "failed";
 }
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

@@ -188,6 +188,11 @@ class Database:
             row = self.conn.execute("SELECT * FROM pets WHERE pin = ?", (pin,)).fetchone()
         return dict(row) if row else None
 
+    def owner_names(self) -> list[str]:
+        """Every owner on file, so an export can mask one a caller mentions without verifying."""
+        with self._lock:
+            return [r[0] for r in self.conn.execute("SELECT DISTINCT owner_name FROM pets").fetchall()]
+
     # ---- PIN lockout ------------------------------------------------------
     def pin_state(self, key: str) -> dict:
         with self._lock:

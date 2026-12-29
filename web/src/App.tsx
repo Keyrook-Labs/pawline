@@ -11,6 +11,7 @@ import { PatientCard } from "./components/PatientCard";
 import { PrintSheet } from "./components/SbarCard";
 import { SmsHandoff } from "./components/SmsHandoff";
 import { ToxinGuide } from "./components/ToxinGuide";
+import { TransferBar } from "./components/TransferBar";
 import { Transcript } from "./components/Transcript";
 import { CheckIcon, VoiceLine, type LineState } from "./components/VoiceLine";
 import { SCENARIOS, demoScenario, demoSessionId, runDemoReplay, sleep, type DemoDriver, type DemoFlag, type ScenarioId } from "./lib/demo";
@@ -22,7 +23,9 @@ import { SimRelay, interruptIfSpeaking, openConsoleFeed } from "./lib/relay";
 import { DEFAULT_OS_VOICE_MUTED, SimSpeaker } from "./lib/speech";
 import { EMPTY_PIN } from "./lib/snapshot";
 import { startTwilioCall, type TwilioCallHandle } from "./lib/twilio";
-import type { Clinic, Snapshot } from "./lib/types";
+import { lineDot, lineText, playVet, transferPhase, type VetAction } from "./lib/transfer";
+import type { Clinic, DirectoryKind, Snapshot } from "./lib/types";
+import { PSTN_FEED, isPhoneCall, watchStatus } from "./lib/watch";
 
 export type TabId = "care" | "transcript" | "handoff" | "audit";
 
@@ -63,6 +66,10 @@ export default function App() {
   const [consoleKey, setConsoleKey] = useState(() => localStorage.getItem("pawline.consoleKey") ?? "");
   const [health, setHealth] = useState<Record<string, unknown> | null>(null);
   const [clinics, setClinics] = useState<Clinic[]>([]);
+  const [demoClinics, setDemoClinics] = useState<Clinic[]>([]);
+  const [idleDirectory, setIdleDirectory] = useState<DirectoryKind>("demo");
+  const [watching, setWatching] = useState(false);
+  const [vetBusy, setVetBusy] = useState(false);
   const [cueStep, setCueStep] = useState(0);
   const [tab, setTab] = useState<TabId>(initialTab);
   const [demoOn, setDemoOn] = useState(false);
@@ -98,6 +105,18 @@ export default function App() {
   // WebAudio foley is armed only by a trusted user gesture; autoplayed demos stay silent until one.
   useEffect(() => armOnGesture(window, foley.current), []);
 
+  // Once the vet accepts, the owner is talking to the vet: the browser line stops the agent's audio.
+  const vetConnected = !!snap?.handoff && transferPhase(snap.handoff.status) === "connected";
+  useEffect(() => {
+    // Simulator line only (it alone has a relay): a WebRTC caller is still on the call, now with the vet.
+    if (!vetConnected || lineRef.current !== "live" || !relay.current) return;
+    pendingEnd.current = null;
+    relay.current.close();
+    relay.current = null;
+    speaker.current.reset();
+    setLine("handoff");
+  }, [setLine, vetConnected]);
+
   // Soft chime once when the ER handoff or a Rev 2+ escalation commits.
   useEffect(() => {
     if (!snap) return;
@@ -111,7 +130,14 @@ export default function App() {
 
   useEffect(() => {
     fetch("/api/health").then((r) => r.json()).then(setHealth).catch(() => setHealth(null));
-    fetch("/api/clinics").then((r) => r.json()).then((d) => setClinics(d.clinics ?? [])).catch(() => undefined);
+    fetch("/api/clinics")
+      .then((r) => r.json())
+      .then((d) => {
+        setClinics(d.clinics ?? []);
+        setDemoClinics(d.demoClinics ?? []);
+        setIdleDirectory(d.directory === "verified" ? "verified" : "demo");
+      })
+      .catch(() => undefined);
   }, []);
 
   // 10 Hz UI clock: drives TTS progress, the LED bar and the deferred relay close after `end`.
@@ -144,16 +170,32 @@ export default function App() {
   useEffect(() => teardown, [teardown]);
 
   const subscribe = useCallback(
-    (sessionId: string) => {
-      feed.current = openConsoleFeed(wsBase(), sessionId, consoleKey, setSnap, (st) => {
-        if (st === "denied") setNotice("Console feed refused: set the operator console key in the Protocol Inspector.");
-      });
+    (sessionId: string, accept: (s: Snapshot) => boolean = () => true) => {
+      const ws: WebSocket = openConsoleFeed(
+        wsBase(),
+        sessionId,
+        consoleKey,
+        (s) => {
+          if (feed.current === ws && accept(s)) setSnap(s);
+        },
+        (st) => {
+          if (feed.current !== ws || st === "open" || st === "waiting") return; // a feed we closed ourselves is silent
+          if (st === "denied") setNotice("Console feed refused: set the operator console key in the Protocol Inspector.");
+          else if (sessionId === PSTN_FEED) setNotice("The live feed disconnected. Click Watch Live Calls to reconnect.");
+          if (sessionId === PSTN_FEED && lineRef.current === "watching") {
+            setWatching(false);
+            setLine("idle");
+          }
+        },
+      );
+      feed.current = ws;
     },
-    [consoleKey],
+    [consoleKey, setLine],
   );
 
   const answer = useCallback(async (demo: DemoFlag | false = false): Promise<boolean> => {
     teardown();
+    setWatching(false);
     setSnap(null);
     setCueStep(0);
     setNotice(null);
@@ -210,12 +252,13 @@ export default function App() {
   const viaTwilio = useCallback(async () => {
     stopDemo();
     teardown();
+    setWatching(false);
     setSnap(null);
     setNotice(null);
     setVia("twilio");
     setLine("connecting");
     try {
-      subscribe("live");
+      subscribe(PSTN_FEED, isPhoneCall);
       call.current = await startTwilioCall(() => setLine("ended"));
       setStartedAt(Date.now());
       setEndedAt(null);
@@ -325,15 +368,30 @@ export default function App() {
       method: "POST",
       headers: consoleKey ? { "X-Console-Api-Key": consoleKey } : {},
     });
+    if (watching) {
+      setSnap(null); // keep watching for the next phone call
+      return;
+    }
     hangup();
     setSnap(null);
     setStartedAt(null);
     setLine("idle");
   };
 
+  /** The simulated vet on a simulator call; the server runs the same state machine Twilio drives. */
+  const onVet = useCallback(async (action: VetAction) => {
+    const sid = snapRef.current?.sessionId;
+    if (!sid) return;
+    setVetBusy(true);
+    const ok = await playVet(sid, action).catch(() => false);
+    setVetBusy(false);
+    if (!ok) setNotice("The simulated vet could not respond. Is the Pawline server running?");
+  }, []);
+
   /** Guided replay: a fresh SIM-DEMO session driven through the live /ws/relay protocol. */
   const startDemo = useCallback((id: ScenarioId) => {
     stopDemo();
+    setWatching(false);
     const picked = SCENARIOS[id];
     const ac = new AbortController();
     demoAbort.current = ac;
@@ -352,6 +410,8 @@ export default function App() {
       speaking: () => speaker.current.speaking,
       pinVerified: () => !!snapRef.current?.pin.verified,
       revision: () => snapRef.current?.case?.revision ?? 0,
+      handoffStatus: () => snapRef.current?.handoff?.status ?? null,
+      vetAccepts: () => void onVet("accept"),
       sleep,
     };
     void runDemoReplay(driver, ac.signal, undefined, picked).then((result) => {
@@ -359,12 +419,13 @@ export default function App() {
       demoAbort.current = null; // finished: the demo session stays on screen until toggled off
       if (result === "failed") setNotice("The demo replay could not finish. Is the Pawline server running?");
     });
-  }, [answer, pressKey, sendCaller, stopDemo]);
+  }, [answer, onVet, pressKey, sendCaller, stopDemo]);
 
   /** Stop everything and return the console to its idle state. */
   const clearConsole = useCallback(() => {
     stopDemo();
     teardown();
+    setWatching(false);
     setMicActive(false);
     setSnap(null);
     setCueStep(0);
@@ -374,6 +435,19 @@ export default function App() {
     setStartedAt(null);
     setLine("idle");
   }, [setLine, stopDemo, teardown]);
+
+  /** Watch Live Calls: follow phone calls on the phone-only feed, without placing a call from this browser. */
+  const toggleWatch = useCallback(() => {
+    if (watching) {
+      clearConsole();
+      return;
+    }
+    clearConsole();
+    setVia(null);
+    setWatching(true);
+    setLine("watching");
+    subscribe(PSTN_FEED, isPhoneCall);
+  }, [clearConsole, setLine, subscribe, watching]);
 
   const toggleDemo = useCallback(() => {
     if (demoOn) clearConsole();
@@ -417,18 +491,23 @@ export default function App() {
   }, [hasCase]);
 
   const progress = speaker.current.progress();
-  const elapsed = startedAt ? ((endedAt ?? Date.now()) - startedAt) / 1000 : 0;
+  // A watched phone call is timed by the server's clock: it began before this console saw it.
+  const phoneOver = !!snap && (snap.status === "ended" || (!!snap.handoff && transferPhase(snap.handoff.status) === "failed") || snap.handoff?.status === "completed");
+  const elapsed = watching
+    ? snap ? Math.max(0, (phoneOver ? snap.now : Date.now() / 1000) - snap.startedAt) : 0
+    : startedAt ? ((endedAt ?? Date.now()) - startedAt) / 1000 : 0;
   const pin = snap?.pin ?? EMPTY_PIN;
   const pinEcho = pin.verified ? "••••" : pin.buffer;
   const hist = snap?.assessmentHistory ?? [];
   const prev = hist.length ? hist[hist.length - 1] : null;
   const c = snap?.case ?? null;
-  const shownClinics = snap?.clinics?.length ? snap.clinics : clinics;
+  const directory = snap ? (snap.directory ?? "demo") : idleDirectory;
+  const shownClinics = snap?.clinics?.length ? snap.clinics : directory === "demo" && demoClinics.length ? demoClinics : clinics;
   const language = snap?.language ?? "en-US";
 
   const tools = snap?.tools ?? [];
   const live = line === "live";
-  const caseClinic = c ? (shownClinics.find((x) => x.id === c.erClinicId) ?? snap?.recommendedClinic ?? null) : null;
+  const caseClinic = c && c.erDirectory !== "none" ? (shownClinics.find((x) => x.id === c.erClinicId) ?? snap?.recommendedClinic ?? null) : null;
   const sbar = buildSbar({
     caseData: c,
     assessment: snap?.assessment ?? null,
@@ -446,7 +525,13 @@ export default function App() {
     caseData: c,
     handoff: snap?.handoff ?? null,
     transferPending: snap?.transferPending,
+    redFlag: snap?.redFlag ?? null,
   });
+  const statusText = watching
+    ? snap?.handoff ? lineText(snap.handoff) : watchStatus(snap)
+    : line === "handoff" ? lineText(snap?.handoff) : undefined;
+  const statusDot: LineState | undefined =
+    snap?.handoff && (watching || line === "handoff") ? lineDot(snap.handoff) : watching && snap?.status === "active" ? "live" : undefined;
   // A demo session stays on screen after its replay ends; only a real visitor call locks the switcher.
   const visitorOnLine = (live || line === "connecting") && !demoOn && !snap?.demo;
 
@@ -501,8 +586,14 @@ export default function App() {
           onTalkEnd={talkEnd}
           onBargeIn={bargeIn}
           onKey={pressKey}
+          watching={watching}
+          listening={watching && !snap}
+          onWatch={toggleWatch}
+          statusText={statusText}
+          statusDot={statusDot}
         />
 
+        {!watching && (
         <nav className="cues" aria-label="Demo walkthrough">
           <span className="cues-title">Demo walkthrough</span>
           <ol>
@@ -516,6 +607,7 @@ export default function App() {
             ))}
           </ol>
         </nav>
+        )}
       </aside>
 
       <main className="main">
@@ -575,8 +667,11 @@ export default function App() {
             pet={snap?.pet ?? null}
             previousDose={prev?.doseMgKg ?? null}
             previousRevision={prev?.revision ?? null}
+            redFlag={snap?.redFlag ?? null}
+            listening={watching && !snap}
           />
 
+          <div className="tabs-row">
           <div className="tabs" role="tablist" aria-label="Case views">
             {TABS.map((t) => (
               <button
@@ -595,13 +690,15 @@ export default function App() {
               </button>
             ))}
           </div>
+          <TransferBar handoff={snap?.handoff ?? null} mode={snap?.mode} onVet={onVet} busy={vetBusy} />
+          </div>
 
           <div className={`tab-panel panel-${tab}`} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
             {tab === "care" && (
               <div className="care-grid">
-                <ErBayMap clinics={shownClinics} caseData={c} />
+                <ErBayMap clinics={shownClinics} caseData={c} directory={watching && !snap ? "listening" : directory} />
                 <div className="care-side">
-                  <CaseCard caseData={c} pet={snap?.pet ?? null} assessment={snap?.assessment ?? null} revisions={snap?.revisions ?? []} />
+                  <CaseCard caseData={c} pet={snap?.pet ?? null} assessment={snap?.assessment ?? null} revisions={snap?.revisions ?? []} redFlag={!!snap?.redFlag} />
                   <LatestExchange entries={snap?.transcript ?? []} onOpen={() => setTab("transcript")} />
                 </div>
               </div>
@@ -614,10 +711,20 @@ export default function App() {
                 canSend={line === "live" && via === "sim"}
                 onSend={sendCaller}
                 inputRef={inputRef}
+                emptyText={watching ? "Listening for live Twilio PSTN calls... What the caller says appears here." : undefined}
               />
             )}
             {tab === "handoff" && (
-              <SmsHandoff sms={snap?.sms ?? []} handoff={snap?.handoff ?? null} sbar={sbar} onPrint={() => window.print()} onOpenSheet={openSheet} />
+              <SmsHandoff
+                sms={snap?.sms ?? []}
+                handoff={snap?.handoff ?? null}
+                sbar={sbar}
+                onPrint={() => window.print()}
+                onOpenSheet={openSheet}
+                mode={snap?.mode}
+                onVet={onVet}
+                vetBusy={vetBusy}
+              />
             )}
             {tab === "audit" && <AuditLog tools={tools} />}
           </div>
@@ -636,6 +743,7 @@ export default function App() {
         }}
         onReset={reset}
         health={health}
+        owners={[snap?.pet?.owner, c?.owner]}
         tonesMuted={tonesMuted}
         onToggleTones={toggleTones}
       />

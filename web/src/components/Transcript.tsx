@@ -10,6 +10,7 @@ interface Props {
   canSend: boolean;
   onSend: (text: string) => void;
   inputRef?: React.RefObject<HTMLInputElement | null>;
+  emptyText?: string;
 }
 
 function AgentText({ e, progress, live }: { e: TranscriptEntry; progress: SpeakerProgress; live: boolean }) {
@@ -40,7 +41,9 @@ function AgentText({ e, progress, live }: { e: TranscriptEntry; progress: Speake
   return <p className="msg-text">{e.text}</p>;
 }
 
-export function Transcript({ entries, progress, language, canSend, onSend, inputRef }: Props) {
+const EMPTY_TEXT = "Answer the line. Caller speech, keypad tones and Pawline's replies appear here. A barge-in strikes through what the caller never heard.";
+
+export function Transcript({ entries, progress, language, canSend, onSend, inputRef, emptyText = EMPTY_TEXT }: Props) {
   const listRef = useRef<HTMLOListElement>(null);
   const [draft, setDraft] = useState("");
   const lastAgentId = [...entries].reverse().find((e) => e.role === "agent")?.id;
@@ -65,9 +68,7 @@ export function Transcript({ entries, progress, language, canSend, onSend, input
         <span className="section-sub">English ⇄ Spanish · now {langLabel(language)}</span>
       </div>
       <ol className="t-list" ref={listRef}>
-        {entries.length === 0 && (
-          <li className="empty">Answer the line. Caller speech, keypad tones and Pawline's replies appear here. A barge-in strikes through what the caller never heard.</li>
-        )}
+        {entries.length === 0 && <li className="empty">{emptyText}</li>}
         {entries.map((e) =>
           e.role === "system" ? (
             <li key={e.id} className="t-sys">

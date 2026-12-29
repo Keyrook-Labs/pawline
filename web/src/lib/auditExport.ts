@@ -1,7 +1,8 @@
 /**
  * Client helper for downloading the server-redacted Pawline wire & audit JSON log.
- * Redaction happens server-side in `server/audit.py` so no raw PINs, phones or keys ever ship.
+ * Redaction happens server-side in `server/audit.py`; `scrubExport` checks SIDs and owner names once more here.
  */
+import { scrubExport } from "./redact";
 
 export function auditLogUrl(sessionId: string): string {
   return `/api/sessions/${encodeURIComponent(sessionId)}/audit`;
@@ -10,7 +11,7 @@ export function auditLogUrl(sessionId: string): string {
 export function auditFilenameFromHeader(disposition: string | null, fallbackSessionId: string): string {
   const match = disposition?.match(/filename="([^"]+)"/i);
   if (match?.[1]) return match[1].replace(/[^\w.-]/g, "_");
-  const safe = fallbackSessionId.replace(/[^\w.-]/g, "_").slice(0, 32) || "session";
+  const safe = scrubExport(fallbackSessionId).replace(/[^\w.-]/g, "_").slice(0, 32) || "session"; // never a CallSid
   return `pawline-audit-${safe}.json`;
 }
 
@@ -25,6 +26,7 @@ export async function downloadAuditLog(
   sessionId: string,
   consoleKey: string,
   fetchFn: typeof fetch = fetch,
+  owners: readonly (string | null | undefined)[] = [],
 ): Promise<AuditDownloadResult> {
   const res = await fetchFn(auditLogUrl(sessionId), {
     headers: consoleKey ? { "X-Console-Api-Key": consoleKey } : {},
@@ -33,7 +35,7 @@ export async function downloadAuditLog(
     const body = await res.json().catch(() => ({}));
     return { ok: false, error: `${res.status}: ${String((body as { detail?: string }).detail ?? "export failed")}` };
   }
-  const text = await res.text();
+  const text = scrubExport(await res.text(), owners);
   const filename = auditFilenameFromHeader(res.headers.get("content-disposition"), sessionId);
   if (typeof document !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
     const blob = new Blob([text], { type: "application/json" });

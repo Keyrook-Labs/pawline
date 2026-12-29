@@ -43,14 +43,14 @@ describe("SBAR Markdown export", () => {
     expect(md.startsWith("# Vet ER SBAR handoff · PAW-4091 Rev 2 · Critical ER (P1)\n")).toBe(true);
     for (const line of [
       "- **Acuity:** RED · Critical ER · P1",
-      "- **ER bay:** Lake Union 24/7 Pet ER, 1420 Fairview Ave N · bay LKU-R1 (P1)",
+      "- **Destination:** DEMO directory · Lake Union 24/7 Pet ER, 1420 Fairview Ave N · simulated bay LKU-R1 (P1)",
       "- **Name:** Biscuit",
       "- **Signalment:** Dog · Golden Retriever · Male · 11 months",
       "- **Weight:** 18.0 kg (39.7 lb)",
       "- **Never induce emesis without DVM sign-off.**",
       "- Dose: 4 squares × 390 mg = 1560 mg ÷ 18.00 kg = 86.7 mg/kg theobromine",
     ]) expect(md).toContain(line);
-    expect(md).toMatch(/- \*\*ETA:\*\* ETA \\~\d+ min · \d\.\d mi at 25 mph est\./);
+    expect(md).toMatch(/- \*\*ETA:\*\* ETA \\~\d+ min · Demo · \d\.\d mi at 25 mph est\./);
     expect(md).toContain("Merck Veterinary Manual, chocolate toxicosis.");
     for (const h of ["## S · Situation", "## B · Background", "## A · Assessment", "## R · Recommendation", "## Timeline"])
       expect(md).toContain(h);
@@ -86,7 +86,7 @@ describe("SBAR Markdown export", () => {
   it("strips phone numbers and tokens wherever they turn up", () => {
     const secrets = [
       "+12065550199", "+1 (206) 555-0142", "+44 20 7946 0958", "(206) 555-0143", "206.555.0144", "2065550145",
-      "555-0146", TWILIO_SID("AC"), TWILIO_SID("CA"), TWILIO_SID("SK"), "sk-proj-abcdefghijklmnop1234",
+      "555-0146", TWILIO_SID("AC"), TWILIO_SID("CA"), TWILIO_SID("SK"), ["sk", "proj", "abcdefghijklmnop1234"].join("-"),
       "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl", "Bearer abcdef123456.ghij", `SIM-${"ab12".repeat(8)}`,
     ];
     const s = CASES.biscuit.rev2;

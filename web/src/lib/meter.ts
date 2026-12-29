@@ -131,15 +131,21 @@ export function clinicLabel(c: Pick<Clinic, "name">): string {
 }
 
 export function clinicMeta(c: Clinic): string {
-  const caps = [c.oxygen ? "O₂" : null, c.dialysis ? "Dialysis" : null].filter(Boolean).join(" · ");
-  return `${c.distance_mi.toFixed(1)} mi · ${c.wait_min} min wait${caps ? ` · ${caps}` : ""}`;
+  return [
+    c.distance_mi === null ? null : `${c.distance_mi.toFixed(1)} mi`,
+    c.wait_min === null ? null : `${c.wait_min} min wait`,
+    c.oxygen ? "O₂" : null,
+    c.dialysis ? "Dialysis" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** Map clinic coordinates (0..1) into the mini-map viewBox, keeping pins inside the frame. */
 export function projectClinic(c: Pick<Clinic, "map_x" | "map_y">, w: number, h: number, pad = 10): { x: number; y: number } {
   const clamp = (v: number) => Math.min(1, Math.max(0, v));
   return {
-    x: Math.round(pad + clamp(c.map_x) * (w - pad * 2)),
-    y: Math.round(pad + clamp(c.map_y) * (h - pad * 2)),
+    x: Math.round(pad + clamp(c.map_x ?? 0.5) * (w - pad * 2)),
+    y: Math.round(pad + clamp(c.map_y ?? 0.5) * (h - pad * 2)),
   };
 }

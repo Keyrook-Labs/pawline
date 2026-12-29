@@ -12,7 +12,7 @@
   </defs>
   <rect width="1040" height="560" fill="#F7F5F0"/>
   <text x="28" y="40" font-size="18" font-weight="700" letter-spacing="3" fill="#172026">PAWLINE · ARCHITECTURE</text>
-  <text x="28" y="60" font-size="12" fill="#7B8489">Twilio ConversationRelay voice agent · deterministic toxicology · audited tools · warm ER-DVM handoff</text>
+  <text x="28" y="60" font-size="12" fill="#7B8489">Twilio ConversationRelay voice agent · deterministic toxicology · audited tools · vet-accepted ER transfer (press 1)</text>
 
   <!-- callers -->
   <g font-size="12" fill="#172026">
@@ -76,19 +76,19 @@
   <text x="544" y="444" font-size="13" font-weight="700" fill="#172026">Triage console (React 19 · Vite)</text>
   <g font-size="11.5" fill="#4A555C">
     <text x="544" y="466">WS /ws/console/{session} · live operator feed (CONSOLE_API_KEY via auth.&lt;key&gt; subprotocol)</text>
-    <text x="544" y="484">ToxinMeter SVG · ER bay map · triage chart + Rev diff · SMS card · whisper card</text>
+    <text x="544" y="484">ToxinMeter · ER directory (demo/verified/none) · Rev diff · SMS · press-1 transfer</text>
     <text x="544" y="502">bilingual transcript with rolled-back strikethrough · tool feed · protocol inspector</text>
     <text x="544" y="520">OS speech synthesis muted by default; real calls use Google Neural2</text>
   </g>
 
   <!-- ER -->
   <rect x="28" y="420" width="450" height="112" rx="6" fill="#fff" stroke="#C0312B"/>
-  <text x="44" y="444" font-size="13" font-weight="700" fill="#C0312B">Warm handoff to on-call ER DVM</text>
+  <text x="44" y="444" font-size="13" font-weight="700" fill="#C0312B">Vet-accepted warm transfer (server/handoff.py)</text>
   <g font-size="11.5" fill="#4A555C">
-    <text x="44" y="466">1. relay sends {type:"end", handoffData} on CRITICAL_ER / seizures / lily-in-cat</text>
-    <text x="44" y="484">2. Twilio POSTs /twiml/handoff → &lt;Dial&gt;&lt;Number url=/twiml/whisper&gt;</text>
-    <text x="44" y="502">3. vet hears private briefing: case, mg/kg, allergies, bay</text>
-    <text x="44" y="520">4. owner is bridged; SMS care card already on their phone</text>
+    <text x="44" y="466">1. relay ends with handoffData on any red flag, CRITICAL_ER or lily-in-cat</text>
+    <text x="44" y="484">2. &lt;Dial action=/twilio/dial-status&gt;&lt;Number url=/twilio/vet-whisper&gt;</text>
+    <text x="44" y="502">3. vet hears the Rev N SBAR in &lt;Gather numDigits=1&gt; and presses 1</text>
+    <text x="44" y="520">4. 1 bridges the owner; silence, decline or voicemail → honest fallback</text>
   </g>
 
   <!-- arrows -->

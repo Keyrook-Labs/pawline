@@ -4,7 +4,10 @@ import { callTimer } from "../lib/format";
 import type { SpeakerProgress } from "../lib/speech";
 import type { PinState } from "../lib/types";
 
-export type LineState = "idle" | "connecting" | "live" | "handoff" | "ended";
+export type LineState = "idle" | "connecting" | "live" | "handoff" | "ended" | "watching";
+
+export const WATCH_LABEL = "Watch Live Calls";
+export const LISTENING_NOTE = "Listening for live Twilio PSTN calls...";
 
 export const LED_SEGMENTS = 20;
 
@@ -42,14 +45,23 @@ interface Props {
   onTalkEnd: () => void;
   onBargeIn: () => void;
   onKey: (d: string) => void;
+  /** Watch Live Calls: follow incoming phone calls without placing one from the browser. */
+  watching?: boolean;
+  /** Watching, with no phone call on screen yet. */
+  listening?: boolean;
+  onWatch?: () => void;
+  /** Overrides the status line, e.g. with where the vet transfer stands. */
+  statusText?: string;
+  statusDot?: LineState;
 }
 
 const LINE_TEXT: Record<LineState, string> = {
   idle: "Line idle",
   connecting: "Connecting",
   live: "On call",
-  handoff: "Bridged to ER vet",
+  handoff: "Bridging to ER vet",
   ended: "Call ended",
+  watching: "Watching live calls",
 };
 
 export function VoiceLine(p: Props) {
@@ -57,21 +69,23 @@ export function VoiceLine(p: Props) {
   const busy = live || p.line === "connecting";
   const [keypadOpen, setKeypadOpen] = useState(false);
   const verified = p.pin.verified;
-  const showKeypad = !verified || keypadOpen;
+  // A watched phone caller has their own keypad and voice: the console only shows the call.
+  const showKeypad = !p.watching && (!verified || keypadOpen);
   const active = p.progress.speaking || p.micActive;
   const bars = capsuleBars(active, p.tick);
   const slots = Array.from({ length: 4 }, (_, i) => p.pinEcho[i] ?? "");
   const locked = p.pin.lockedFor > 0;
   const es = p.language.toLowerCase().startsWith("es");
   const levelText = p.micActive ? "Caller mic" : p.progress.speaking ? `Pawline ${Math.round(p.progress.ratio * 100)}%` : busy ? "Listening" : "Quiet";
+  const status = p.statusText ?? LINE_TEXT[p.line];
 
   return (
     <section className="voice" aria-label="Voice line">
       <div className="voice-status">
-        <span className={`line-dot line-${p.line}`} aria-hidden />
+        <span className={`line-dot line-${p.statusDot ?? p.line}`} aria-hidden />
         <span className="line-text">
-          {LINE_TEXT[p.line]}
-          {p.via && p.line !== "idle" ? ` · ${p.via === "sim" ? "browser line" : "Twilio WebRTC"}` : ""}
+          {status}
+          {p.via && p.line !== "idle" && p.line !== "watching" ? ` · ${p.via === "sim" ? "browser line" : "Twilio WebRTC"}` : ""}
         </span>
         <span className="line-timer num">{callTimer(p.elapsed)}</span>
       </div>
@@ -89,7 +103,7 @@ export function VoiceLine(p: Props) {
         ) : (
           <>
             <button className="btn btn-call btn-answer" onClick={p.onAnswer}>
-              <PhoneIcon /> Answer Line
+              <PhoneIcon /> Answer Line (Demo)
             </button>
             <button className="btn btn-soft" onClick={p.onTwilio}>
               Via Twilio
@@ -97,8 +111,16 @@ export function VoiceLine(p: Props) {
           </>
         )}
       </div>
+      {!busy && p.onWatch && (
+        <button type="button" className={`btn btn-watch${p.watching ? " btn-watch-on" : ""}`} aria-pressed={!!p.watching} onClick={p.onWatch}>
+          <span className="watch-dot" aria-hidden />
+          {p.watching ? "Stop Watching" : WATCH_LABEL}
+        </button>
+      )}
 
-      <div className="level-row">
+      {!p.watching && (
+        <>
+          <div className="level-row">
         <div
           className={`capsule${p.micActive ? " capsule-mic" : active ? " capsule-agent" : ""}`}
           role="meter"
@@ -114,20 +136,27 @@ export function VoiceLine(p: Props) {
           </span>
           <span className="capsule-text">{levelText}</span>
         </div>
-        <span className="lang-pill" aria-label={`Language ${es ? "Spanish" : "English"}`}>
-          <span className={es ? "" : "on"}>EN</span>
-          <span className={es ? "on" : ""}>ES</span>
-        </span>
-      </div>
-      <button
-        className={`btn btn-talk${p.micActive ? " btn-held" : ""}`}
-        disabled={!live}
-        onPointerDown={p.onTalkStart}
-        onPointerUp={p.onTalkEnd}
-        onPointerLeave={() => p.micActive && p.onTalkEnd()}
-      >
-        <MicIcon /> {p.micActive ? "Listening…" : "Hold to Talk"}
-      </button>
+            <span className="lang-pill" aria-label={`Language ${es ? "Spanish" : "English"}`}>
+              <span className={es ? "" : "on"}>EN</span>
+              <span className={es ? "on" : ""}>ES</span>
+            </span>
+          </div>
+          <button
+            className={`btn btn-talk${p.micActive ? " btn-held" : ""}`}
+            disabled={!live}
+            onPointerDown={p.onTalkStart}
+            onPointerUp={p.onTalkEnd}
+            onPointerLeave={() => p.micActive && p.onTalkEnd()}
+          >
+            <MicIcon /> {p.micActive ? "Listening…" : "Hold to Talk"}
+          </button>
+        </>
+      )}
+      {p.watching && (
+        <p className="watch-note" role="status">
+          {p.listening ? LISTENING_NOTE : "Following phone calls · simulator calls are hidden"}
+        </p>
+      )}
       {p.notice && <p className="notice">{p.notice}</p>}
 
       <div className="pin">
@@ -149,7 +178,7 @@ export function VoiceLine(p: Props) {
               <span>{p.pin.remaining} of 5 tries</span>
             )}
           </span>
-          {verified && (
+          {verified && !p.watching && (
             <button className="link-btn" onClick={() => setKeypadOpen((o) => !o)} aria-expanded={showKeypad}>
               {showKeypad ? "Hide keypad" : "Keypad"}
             </button>

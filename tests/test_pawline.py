@@ -416,8 +416,10 @@ def test_handoff_twiml_dials_vet_with_private_whisper(tmp_path, clock):
     with TestClient(create_app(settings, clock=clock)) as c:
         data = json.dumps({"reason": "er_vet_handoff", "caseId": "PAW-4091", "revision": 2, "language": "en-US"})
         x = c.post("/twiml/handoff", data={"CallSid": "CA1", "HandoffData": data}).text
-        assert '<Dial timeout="25" answerOnBridge="true" callerId="+12065550000">' in x
-        assert '<Number url="http://testserver/twiml/whisper?case=PAW-4091&amp;rev=2" method="POST">+12065550111</Number>' in x
+        assert ('<Dial action="http://testserver/twilio/dial-status?case=PAW-4091&amp;rev=2" method="POST" timeout="25" '
+                'answerOnBridge="true" callerId="+12065550000">') in x
+        assert ('<Number url="http://testserver/twilio/vet-whisper?case=PAW-4091&amp;rev=2" method="POST">+12065550111'
+                '</Number></Dial></Response>') in x
         assert x.index("<Say") < x.index("<Dial")
 
 
@@ -610,9 +612,10 @@ def test_barge_in_rolls_back_unread_tts_in_transcript(client):
 
 def test_whisper_endpoint_reads_case_from_db(client):
     run_demo(client)
-    x = client.post("/twiml/whisper?case=PAW-4091&rev=2").text
+    x = client.post("/twilio/vet-whisper?case=PAW-4091&rev=2").text  # no session token: falls back to the stored case
     assert "<Say" in x and "86.7 milligrams per kilogram" in x and "Biscuit" in x
-    assert "Unverified" in client.post("/twiml/whisper?case=DROP TABLE").text
+    assert "Unverified" in client.post("/twilio/vet-whisper?case=DROP TABLE").text
+    assert client.post("/twiml/whisper?case=PAW-4091").status_code in (404, 405)  # the unscreened whisper is gone
 
 
 # =============================================================== v2.1 guided replay (?demo=1)
@@ -1686,12 +1689,12 @@ def test_reference_api_needs_no_console_key_and_opens_no_session(tmp_path, clock
     assert app.state.registry.latest() is None
 
 
-def test_server_and_web_package_are_version_2_5_0(client):
-    assert client.get("/api/health").json()["version"] == "2.5.0"
+def test_server_and_web_package_are_version_2_6_0(client):
+    assert client.get("/api/health").json()["version"] == "2.6.0"
     for name in ("package.json", "package-lock.json"):
         package = json.loads((DEMO_TS.parents[2] / name).read_text(encoding="utf-8"))
-        assert package["version"] == "2.5.0"
-        assert package.get("packages", {}).get("", package)["version"] == "2.5.0"
+        assert package["version"] == "2.6.0"
+        assert package.get("packages", {}).get("", package)["version"] == "2.6.0"
 
 
 # web/src/lib/toxGuide.test.ts renders these. Regenerate after an intentional change:
@@ -1921,3 +1924,590 @@ def test_audit_endpoint_holds_no_phone_number_or_key_split_by_invisible_characte
     for leaked in ("2065550", "206555", FAKE_SID[2:], FAKE_KEY_SID[2:], FAKE_LLM_KEY[3:]):
         assert leaked not in visible
 
+
+
+# =============================================================== v2.6 red flags: transfer first, maths second
+
+def engine_case(tmp_path: Path, clock: FakeClock, *turns: str) -> tuple[CallSession, object]:
+    """Run caller lines through the offline engine on a fresh simulator session; return it and the last turn."""
+    runner, s = runner_for(tmp_path, clock)
+    engine = MockTriageEngine(clock)
+    turn = None
+    for line in turns:
+        s.add_caller(line)
+        turn = engine.handle_prompt(s, line, runner)
+        s.add_agent(turn.text)
+    return s, turn
+
+
+def test_a_seizure_with_known_chocolate_transfers_without_asking_for_a_weight(client):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-seizure"))
+        collect(ws)
+        frames = say(ws, "My dog ate dark chocolate and is having a seizure", stop_on_end=True)
+    reply = text_of(frames)
+    assert frames[-1]["type"] == "end" and json.loads(frames[-1]["handoffData"])["reason"] == "er_vet_handoff"
+    assert "With a seizure, we don't wait for a dose calculation" in reply and "70% dark chocolate" in reply
+    assert "weigh" not in reply and "how much" not in reply.lower()
+    snap = client.get("/api/sessions/SIM-seizure").json()
+    assert snap["status"] == "handoff" and snap["handoff"]["status"] == "bridging"
+    assert snap["redFlag"]["signs"] == ["seizure"] and snap["redFlag"]["toxin"] == "dark_chocolate"
+    assert "Active seizure" in snap["handoff"]["whisper"] and "weight not reported" in snap["handoff"]["whisper"]
+
+
+@pytest.mark.parametrize(
+    "line,sign",
+    [
+        ("My dog ate milk chocolate and collapsed", "collapse"),
+        ("My dog got into ibuprofen and now he won't wake up", "unconscious"),
+        ("He ate grapes and he's struggling to breathe", "difficulty breathing"),
+        ("She chewed the xylitol gum and she's bleeding heavily", "severe bleeding"),
+        ("He ate some chocolate and his belly is really swollen", "bloated abdomen"),
+        ("My dog ate ibuprofen and her gums are turning blue", "cyanosis"),
+        ("Mi perro comió chocolate y está convulsionando", "seizure"),
+        ("My puppy ate something, he is unresponsive", "unconscious"),
+    ],
+)
+def test_every_life_threatening_sign_goes_straight_to_the_vet(tmp_path, clock, line, sign):
+    s, turn = engine_case(tmp_path, clock, line)
+    assert turn.ends and s.handoff is not None and sign in s.slots.symptoms
+    assert s.case is None and s.red_flag and sign in s.red_flag["signs"]
+    spoken = turn.text.lower()
+    assert ("vomit" in spoken or "vómito" in spoken) and "how much" not in spoken and "weigh" not in spoken
+    assert "cuánto" not in spoken
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "My dog ate dark chocolate. Can chocolate cause seizures?",
+        "My dog ate dark chocolate but he's not having a seizure",
+        "My dog ate dark chocolate. He had a seizure last year.",
+        "My dog ate dark chocolate, should I watch for tremors?",
+        "My dog ate dark chocolate, is he going to collapse?",
+    ],
+)
+def test_a_sign_asked_about_denied_or_long_past_is_not_an_emergency(tmp_path, clock, line):
+    s, turn = engine_case(tmp_path, clock, line)
+    assert s.handoff is None and not turn.ends and not s.slots.symptoms & tx.CRITICAL_SIGNS
+    assert "weigh" in turn.text
+
+
+@pytest.mark.parametrize("line", ["I think he might be having a seizure", "He had a seizure 5 minutes ago"])
+def test_a_possible_or_recent_seizure_still_transfers(tmp_path, clock, line):
+    s, turn = engine_case(tmp_path, clock, "My dog ate dark chocolate", line)
+    assert turn.ends and s.handoff is not None
+
+
+def test_a_red_flag_with_every_fact_known_is_scored_then_transferred(tmp_path, clock):
+    s, turn = engine_case(tmp_path, clock, "My 20 kg dog ate one bar of milk chocolate and he's having a seizure")
+    assert turn.ends and s.case["tier"] == "CRITICAL_ER" and s.case["doseMgKg"] == 4.5
+    assert "seizure" in s.case["symptoms"] and "4.5 milligrams per kilogram" in s.handoff["whisper"]
+
+
+def test_a_red_flag_said_with_the_pin_loads_the_record_for_the_vet(tmp_path, clock):
+    s, turn = engine_case(tmp_path, clock, "My PIN is 2409 and he is having a seizure")
+    assert turn.ends and s.pet["name"] == "Biscuit" and "Biscuit" in s.handoff["whisper"]
+    assert "Allergy: Sulfa drugs" in s.handoff["whisper"] and "18 kilogram dog" in s.handoff["whisper"]
+
+
+def test_a_model_engine_never_waits_on_the_model_for_a_red_flag(tmp_path, clock):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "How much does he weigh?"}]})
+
+    settings = make_settings(tmp_path, llm_provider="anthropic", anthropic_api_key="test-key")
+    engine = AnthropicEngine(settings, clock, client=httpx.Client(transport=httpx.MockTransport(handler)))
+    runner, s = runner_for(tmp_path, clock)
+    s.add_caller("My dog ate chocolate and is having a seizure")
+    turn = engine.handle_prompt(s, "My dog ate chocolate and is having a seizure", runner)
+    assert turn.ends and s.handoff is not None and calls == []
+
+
+# =============================================================== v2.6 count × strength
+
+def test_three_800_mg_ibuprofen_tablets_for_a_10_kg_dog_is_240_mg_per_kg_and_critical(client):
+    reply, snap = talk(client, "SIM-ibu", "My 10 kg dog ate three 800 mg ibuprofen tablets")
+    assert snap["case"]["doseMgKg"] == 240.0 and snap["case"]["totalMg"] == 2400
+    assert snap["case"]["tier"] == "CRITICAL_ER" and snap["handoff"] is not None
+    assert snap["case"]["amount"] == "3 × 800 mg tablets"
+    assert snap["assessment"]["formula"] == "3 × 800 mg tablets = 2400 mg ÷ 10.00 kg"
+    assert "Three 800 milligram tablets" in reply and "240.0 milligrams per kilogram" in reply
+    assert "connecting you to the on-call emergency vet" in reply
+    assert "3 × 800 mg tablets" in snap["sms"][-1]["body"]
+
+
+@pytest.mark.parametrize(
+    "line,total_mg",
+    [
+        ("my 10 kg dog ate 2 500mg pills of tylenol", 1000),
+        ("my 10 kg dog ate four 200 mg ibuprofen", 800),
+        ("my 10 kg dog ate 3 x 800 mg ibuprofen", 2400),
+        ("my 10 kg dog ate three ibuprofen 800 mg", 2400),
+        ("my 10 kg dog ate three tablets of 800 mg ibuprofen", 2400),
+        ("my 10 kg dog ate three pills, 800 mg each, of advil", 2400),
+        ("my 10 kg dog ate 800 mg ibuprofen, three of them", 2400),
+        ("the ibuprofen tablets are 800 mg and my 10 kg dog ate three", 2400),
+        ("my 10 kg dog ate two or three 800 mg ibuprofen tablets", 2400),
+        ("my 10 kg dog ate a couple of 800 mg motrin", 1600),
+        ("my 10 kg dog ate half of an 800 mg tablet of ibuprofen", 400),
+        ("my 10 kg dog ate two 200 mg and one 800 mg ibuprofen", 1200),
+        ("my 10 kg dog ate 800mg of ibuprofen", 800),
+        ("my 10 kg dog ate 1,500 mg of ibuprofen", 1500),
+        ("my 10 kg dog ate 2400 mg of ibuprofen", 2400),
+        ("my 10 kg dog took 1 g of acetaminophen", 1000),
+        ("my 10 kg dog ate two 500 mg extra strength tylenol", 1000),
+        ("mi perro de 10 kilos comió tres pastillas de ibuprofeno de 800 mg", 2400),
+    ],
+)
+def test_counts_multiply_strengths_into_total_milligrams(tmp_path, clock, line, total_mg):
+    s, _ = engine_case(tmp_path, clock, line)
+    assert s.case["totalMg"] == total_mg and s.case["doseMgKg"] == total_mg / 10, s.case
+
+
+@pytest.mark.parametrize(
+    "line,dose",
+    [
+        ("my 10 kg dog ate half a 100g bar of dark chocolate", 40.2),
+        ("my 10 kg dog ate two 100 g bars of milk chocolate", 40.9),
+        ("my 10 kg dog ate 3 squares of baking chocolate, 1 oz each", 117.0),
+    ],
+)
+def test_chocolate_bars_of_a_stated_size(tmp_path, clock, line, dose):
+    s, _ = engine_case(tmp_path, clock, line)
+    assert s.case["doseMgKg"] == dose, s.case["amount"]
+
+
+def test_a_strength_and_a_count_given_on_separate_turns_multiply(tmp_path, clock):
+    s, turn = engine_case(tmp_path, clock, "my dog got into ibuprofen", "he's 10 kilos", "they're 800 mg tablets")
+    assert s.case["totalMg"] == 800 and "counted only one" in turn.text and not turn.ends
+    runner = ToolRunner(s, Database(str(tmp_path / "unit.db")), make_settings(tmp_path), clock=clock)
+    turn = MockTriageEngine(clock).handle_prompt(s, "actually he ate three", runner)
+    assert turn.ends and s.case["revision"] == 2 and s.case["totalMg"] == 2400 and s.case["doseMgKg"] == 240.0
+
+
+def test_a_new_total_or_a_new_drug_drops_the_old_strength(tmp_path, clock):
+    s, _ = engine_case(tmp_path, clock, "my 30 kg dog ate two 200 mg ibuprofen", "wait, it was 1000 mg total")
+    assert s.case["totalMg"] == 1000 and s.slots.size is None
+    other = tmp_path / "other"
+    other.mkdir()
+    s, _ = engine_case(other, clock, "my 30 kg dog ate two 200 mg advil", "actually it was tylenol")
+    assert s.case["toxin"] == "acetaminophen" and s.case["totalMg"] == 650  # two regular 325 mg tablets
+
+
+# =============================================================== v2.6 honest clinic directory
+
+PHONE_SID = "CA" + "0123456789abcdef" * 2
+CALLER = "+12065550100"
+DEMO_CLAIMS = ("Lake Union", "Harborview", "Metro Vet", "Fairview", "Pier Street", "Meridian", "555 01", "LKU", "MVS",
+               "wait of about")
+
+
+def phone_call(c, *turns: str, sid: str = PHONE_SID, pin: str | None = None, extra: dict | None = None) -> dict:
+    """A Twilio ConversationRelay call (not the simulator). Returns what was said and the session."""
+    spoken = []
+    with c.websocket_connect("/ws/relay") as ws:
+        ws.send_json({**setup_frame(sid, from_=CALLER), **(extra or {})})
+        spoken.append(text_of(collect(ws)))
+        if pin:
+            spoken.append(text_of(enter_pin(ws, pin)))
+        for line in turns:
+            spoken.append(text_of(say(ws, line)))
+    return {"spoken": " ".join(spoken), "snap": c.get(f"/api/sessions/{sid}").json()}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "My 10 kg dog ate three 800 mg ibuprofen tablets",
+        "My 10 kg dog ate two bars of 70% dark chocolate",
+        "My cat chewed an Easter lily",
+        "My 40 pound dog ate some grapes",
+        "My 10 kg dog ate a piece of milk chocolate",
+        "My dog ate chocolate and is having a seizure",
+        "My 10 kg dog got one piece of sugar-free gum",
+        "My cat chewed a peace lily",
+    ],
+)
+def test_a_phone_caller_is_never_read_a_demo_clinic_or_a_reserved_bay(client, line):
+    out = phone_call(client, line)
+    snap = out["snap"]
+    told = " ".join([out["spoken"], *(m["body"] for m in snap["sms"]),
+                     (snap["handoff"] or {}).get("whisper", ""), str((snap["case"] or {}).get("erClinicAddress", ""))])
+    for claim in DEMO_CLAIMS:
+        assert claim not in told, claim
+    assert not re.search(r"\b(?:bay|bahía)\b(?! is reserved)", out["spoken"], re.I)
+    assert snap["directory"] == "none" and snap["clinics"] == [] and snap["recommendedClinic"] is None
+    case = snap["case"]
+    if case:
+        assert case["erDirectory"] == "none" and case["erBayCode"] == "" and case["status"] != "HOLDING_BAY"
+    tools = [t for t in snap["tools"] if t["name"] == "find_nearest_er_clinics"]
+    assert all(t["result"]["clinics"] == [] for t in tools)
+
+
+def test_a_phone_caller_with_no_verified_clinic_gets_nearest_er_poison_control_and_the_vet_line(client):
+    out = phone_call(client, "My 10 kg dog ate three 800 mg ibuprofen tablets")
+    assert "nearest 24 hour emergency animal hospital" in out["spoken"]
+    assert "ASPCA Poison Control is 888-426-4435" in out["spoken"]
+    assert "connecting you to the on-call emergency vet" in out["spoken"]
+    assert "couldn't text you" in out["spoken"]  # SMS is not configured, so no text is claimed
+    body = out["snap"]["sms"][-1]["body"]
+    assert "ASPCA Animal Poison Control: 888-426-4435" in body and "Simulated" not in body
+
+
+def test_the_simulator_labels_every_demo_clinic_as_simulated(client):
+    reply, snap = talk(client, "SIM-demo-label", "My 10 kg dog ate two bars of 70% dark chocolate")
+    assert "simulated bay LKU R1 at Lake Union 24/7 Pet ER in our demo directory" in reply
+    assert snap["directory"] == "demo" and snap["case"]["erDirectory"] == "demo"
+    assert "DEMO DIRECTORY" in snap["sms"][-1]["body"] and "nothing is reserved" in snap["sms"][-1]["body"]
+    listed = client.get("/api/clinics").json()
+    assert listed["directory"] == "demo" and listed["label"] == "Demo ER Directory · Seattle 555 (Simulated Hold)"
+
+
+REAL_CLINIC = json.dumps([{"name": "Ballard Animal Emergency", "address": "900 Market Street", "phone": "+12065551234",
+                           "coverage": ["+1206"]}])
+
+
+def test_a_verified_clinic_is_named_to_covered_callers_without_claiming_a_reservation(tmp_path, clock):
+    with TestClient(create_app(make_settings(tmp_path, clinic_directory=REAL_CLINIC), clock=clock)) as c:
+        out = phone_call(c, "My 10 kg dog ate two bars of milk chocolate")
+        assert out["snap"]["directory"] == "verified"
+        assert out["snap"]["case"]["erClinicName"] == "Ballard Animal Emergency" and out["snap"]["case"]["erBayCode"] == ""
+        told = out["spoken"] + out["snap"]["sms"][-1]["body"]
+        assert "Ballard Animal Emergency" in told and "No bay is reserved" in told and "Lake Union" not in told
+        assert "miles away" not in told  # no distance was configured, so none is invented
+        far = phone_call(c, "My 10 kg dog ate two bars of milk chocolate", sid="CA" + "f" * 32,
+                         extra={"from": "+13055550100"})
+        assert far["snap"]["directory"] == "none" and "Ballard" not in far["spoken"]
+
+
+def test_a_broken_directory_is_ignored_and_coverage_must_be_explicit(tmp_path, caplog):
+    from server import directory
+    assert directory.load_directory("{not json") == [] and directory.load_directory(str(tmp_path / "missing.json")) == []
+    clinics = directory.load_directory(json.dumps([{"name": "No phone", "address": "1 A Street"},
+                                                   {"name": "A", "address": "B", "phone": "C"}]))
+    assert [c["name"] for c in clinics] == ["A"]
+    assert directory.covering(clinics, CALLER) == [] and directory.kind_for(clinics, "twilio", CALLER) == "none"
+    path = tmp_path / "clinics.json"
+    path.write_text(REAL_CLINIC.replace('["+1206"]', '"all"'), encoding="utf-8")
+    everyone = directory.load_directory(str(path))
+    assert directory.kind_for(everyone, "twilio", "client:pawline-web-1") == "verified"
+    assert directory.kind_for(everyone, "sim", "browser-sim", demo=True) == "demo"
+
+
+# =============================================================== v2.6 vet-accepted transfer: whisper, press 1, dial status
+
+VET = "+12065550111"
+
+
+@pytest.fixture
+def vet_client(tmp_path, clock):
+    settings = make_settings(tmp_path, er_vet_number=VET, twilio_from_number="+12065550000")
+    with TestClient(create_app(settings, clock=clock)) as c:
+        yield c
+
+
+def transferred_call(c, sid: str = PHONE_SID) -> dict:
+    """A phone call up to the point where Twilio is dialing the vet: Rev 1, barge-in, Rev 2, <Connect action>."""
+    with c.websocket_connect("/ws/relay") as ws:
+        ws.send_json(setup_frame(sid, from_=CALLER))
+        collect(ws)
+        say(ws, "My 10 kg dog got one 800 mg ibuprofen tablet")
+        ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": "One 800", "durationUntilInterruptMs": 900})
+        end = say(ws, "Wait, he actually ate three 800 mg ibuprofen tablets", stop_on_end=True)[-1]
+    data = end["handoffData"]
+    twiml = c.post("/twiml/handoff", data={"CallSid": sid, "HandoffData": data}).text
+    urls = dict(re.findall(r'(action|url)="http://testserver(/twilio/[^"]+)"', twiml))
+    return {"twiml": twiml, "whisper": urls["url"].replace("&amp;", "&"),
+            "dial": urls["action"].replace("&amp;", "&"), "sid": sid}
+
+
+def vet_presses(c, call: dict, digits: str | None) -> str:
+    """Twilio fetches the whisper, then posts the Gather result."""
+    whisper = c.post(call["whisper"], data={"CallSid": "CA" + "9" * 32, "ParentCallSid": call["sid"]}).text
+    action = re.search(r'<Gather[^>]* action="http://testserver([^"]+)"', whisper).group(1).replace("&amp;", "&")
+    return c.post(action, data={} if digits is None else {"Digits": digits}).text
+
+
+def status_of(c, sid: str = PHONE_SID) -> str:
+    return c.get(f"/api/sessions/{sid}").json()["handoff"]["status"]
+
+
+def test_transfer_twiml_screens_the_vet_and_reports_the_dial(vet_client):
+    call = transferred_call(vet_client)
+    assert '<Dial action="http://testserver/twilio/dial-status?h=' in call["twiml"]
+    assert 'method="POST" timeout="25" answerOnBridge="true"' in call["twiml"]
+    assert f'method="POST">{VET}</Number></Dial></Response>' in call["twiml"]
+    assert status_of(vet_client) == "bridging"
+    whisper = vet_client.post(call["whisper"], data={}).text
+    assert re.search(r'<Gather input="dtmf" numDigits="1" action="http://testserver/twilio/vet-whisper-response\?h=[^"]+" '
+                     r'method="POST" timeout="8" actionOnEmptyResult="true"><Say ', whisper)
+    assert whisper.endswith("</Gather><Hangup/></Response>")  # silence never bridges
+    assert ("Pawline urgent triage handoff, revision 2: 10 kilogram dog, 240 milligrams per kilogram ibuprofen, "
+            "critical tier.") in whisper
+    assert "Press 1 to accept and join the pet owner now." in whisper and "<Dial" not in whisper
+    assert status_of(vet_client) == "whispering"
+
+
+def test_vet_pressing_1_accepts_bridges_and_updates_the_console_live(vet_client):
+    with vet_client.websocket_connect(f"/ws/console/{PHONE_SID}") as console:
+        console.receive_json()
+        call = transferred_call(vet_client)
+        x = vet_presses(vet_client, call, "1")
+        assert x.endswith("<Response/>")
+        seen = []
+        while not seen or seen[-1] != "vet_accepted":
+            handoff = console.receive_json()["session"]["handoff"]
+            seen.append(handoff["status"] if handoff else None)
+        assert seen[-3:] == ["bridging", "whispering", "vet_accepted"]
+    handoff = vet_client.get(f"/api/sessions/{PHONE_SID}").json()["handoff"]
+    assert handoff["acceptedRevision"] == 2 and handoff["revisionMatched"] is True and handoff["acceptedAt"]
+    assert [e["status"] for e in handoff["events"]] == ["bridging", "whispering", "vet_accepted"]
+
+
+def test_a_completed_accepted_call_is_thanked_and_never_told_we_could_not_reach_the_vet(vet_client):
+    call = transferred_call(vet_client)
+    vet_presses(vet_client, call, "1")
+    x = vet_client.post(call["dial"], data={"DialCallStatus": "completed", "DialBridged": "true"}).text
+    assert "Thank you for calling Pawline" in x and "Your case number is PAW 4091" in x and "<Hangup/>" in x
+    assert "couldn't" not in x and "888-426-4435" not in x
+    assert status_of(vet_client) == "completed"
+
+
+@pytest.mark.parametrize("dial,state", [("no-answer", "no_answer"), ("busy", "busy"), ("failed", "failed"),
+                                        ("canceled", "canceled")])
+def test_an_unanswered_vet_line_plays_the_honest_fallback(vet_client, dial, state):
+    call = transferred_call(vet_client)
+    x = vet_client.post(call["dial"], data={"DialCallStatus": dial, "DialBridged": "false"}).text
+    assert "I couldn't connect you with the on-call vet" in x and "nearest 24 hour emergency animal hospital" in x
+    assert "888-426-4435" in x and "Lake Union" not in x and "Thank you for calling" not in x
+    assert status_of(vet_client) == state
+
+
+@pytest.mark.parametrize("digits,state", [("2", "vet_declined"), (None, "no_answer"), ("", "no_answer")])
+def test_a_vet_who_declines_or_stays_silent_is_hung_up_on_and_the_owner_gets_the_fallback(vet_client, digits, state):
+    call = transferred_call(vet_client)
+    assert vet_presses(vet_client, call, digits).endswith("<Response><Hangup/></Response>")
+    assert status_of(vet_client) == state
+    # Twilio can report "completed" for an answered-then-hung-up leg: without a 1 it is still a failed transfer.
+    x = vet_client.post(call["dial"], data={"DialCallStatus": "completed", "DialBridged": "false"}).text
+    assert "I couldn't connect you" in x and status_of(vet_client) == state
+
+
+def test_a_voicemail_box_that_answers_is_not_a_connection(vet_client):
+    call = transferred_call(vet_client)
+    x = vet_client.post(call["dial"], data={"DialCallStatus": "completed"}).text
+    assert "I couldn't connect you" in x and status_of(vet_client) == "no_answer"
+
+
+def test_transfer_webhooks_require_a_twilio_signature(tmp_path, clock):
+    settings = make_settings(tmp_path, validate_signature=True, twilio_auth_token=AUTH, er_vet_number=VET)
+    with TestClient(create_app(settings, clock=clock)) as c:
+        for path in ("/twilio/vet-whisper", "/twilio/vet-whisper-response", "/twilio/dial-status"):
+            assert c.post(path + "?h=guess", data={"Digits": "1"}).status_code == 403
+        url = "http://testserver/twilio/vet-whisper-response?h=nobody"
+        signature = compute_twilio_signature(AUTH, url, {"Digits": "1"})
+        assert c.post(url, data={"Digits": "1"}, headers={"X-Twilio-Signature": signature}).text.endswith("<Response/>")
+
+
+def test_the_simulated_vet_walks_the_same_state_machine_and_only_on_simulator_calls(client):
+    talk(client, "SIM-vet", "My 10 kg dog ate three 800 mg ibuprofen tablets")
+    act = lambda sid, action: client.post(f"/api/sessions/{sid}/sim-vet", json={"action": action})  # noqa: E731
+    assert act("SIM-vet", "hangup").status_code == 409  # nobody has accepted yet
+    assert act("SIM-vet", "answer").json()["status"] == "whispering"
+    accepted = act("SIM-vet", "accept").json()
+    assert accepted["status"] == "vet_accepted" and accepted["twiml"].endswith("<Response/>")
+    done = act("SIM-vet", "hangup").json()
+    assert done["status"] == "completed" and done["ownerHears"] is None and "Thank you" in done["twiml"]
+    assert act("SIM-vet", "accept").status_code == 409
+
+    talk(client, "SIM-vet-miss", "My 10 kg dog ate three 800 mg ibuprofen tablets")
+    missed = act("SIM-vet-miss", "no-answer").json()
+    assert missed["status"] == "no_answer" and "couldn't connect you" in missed["ownerHears"]
+    assert any(t["text"].startswith("Owner hears:") for t in client.get("/api/sessions/SIM-vet-miss").json()["transcript"])
+
+    assert act("SIM-nobody", "accept").status_code == 404
+    assert act("SIM-vet", "sing").status_code == 422
+
+
+def test_a_console_can_never_accept_on_behalf_of_a_real_vet(vet_client):
+    transferred_call(vet_client)
+    r = vet_client.post(f"/api/sessions/{PHONE_SID}/sim-vet", json={"action": "accept"})
+    assert r.status_code == 403 and status_of(vet_client) == "bridging"
+
+
+# =============================================================== v2.6 watch live calls: phone calls only
+
+def test_the_live_phone_feed_never_shows_the_simulator(client):
+    with client.websocket_connect("/ws/console/pstn") as watcher:
+        assert watcher.receive_json() == {"type": "waiting", "sessionId": "pstn"}
+        talk(client, "SIM-not-a-phone", "My 10 kg dog ate a bar of milk chocolate")
+        phone_call(client, "My 10 kg dog ate a bar of milk chocolate")
+        first = watcher.receive_json()["session"]
+        assert first["sessionId"] == PHONE_SID and first["mode"] == "twilio"
+
+
+def test_the_live_phone_feed_does_not_replay_a_finished_call(client):
+    phone_call(client, "My 10 kg dog ate a bar of milk chocolate")
+    with client.websocket_connect("/ws/console/pstn") as watcher:
+        assert watcher.receive_json() == {"type": "waiting", "sessionId": "pstn"}
+
+
+def test_the_live_phone_feed_shows_a_call_still_waiting_on_the_vet(vet_client):
+    transferred_call(vet_client)
+    with vet_client.websocket_connect("/ws/console/pstn") as watcher:
+        assert watcher.receive_json()["session"]["handoff"]["status"] == "bridging"
+
+
+def test_the_live_phone_feed_needs_the_console_key_when_one_is_set(tmp_path, clock):
+    with TestClient(create_app(make_settings(tmp_path, console_api_key="op-key"), clock=clock)) as c:
+        with pytest.raises(WebSocketDisconnect):
+            with c.websocket_connect("/ws/console/pstn") as ws:
+                ws.receive_json()
+        with c.websocket_connect("/ws/console/pstn", subprotocols=["pawline.console", "auth.op-key"]) as ws:
+            assert ws.receive_json()["type"] == "waiting"
+
+
+# =============================================================== v2.6 audit: no owner name, no CallSid
+
+def test_the_audit_export_of_a_phone_call_holds_no_owner_name_call_sid_or_contact_detail(vet_client):
+    setup = {"accountSid": FAKE_SID, "callerName": "MAYA CHEN", "forwardedFrom": "+1 206 555 0142",
+             "customParameters": {"address": "12 Oak Street, Apt 4", "email": "maya.chen@example.com",
+                                  "callSid": PHONE_SID}}
+    phone_call(vet_client, "My 10 kg dog ate a bar of milk chocolate. I'm Maya Chen at 12 oak street, "
+               "email maya.chen@example.com or maya at example dot com, call 2 0 6 5 5 5 0 1 4 2 or 206\u200b555\u200b0143",
+               pin=BISCUIT_PIN, extra=setup)
+    raw = vet_client.get(f"/api/sessions/{PHONE_SID}/audit").text
+    for leaked in (PHONE_SID, PHONE_SID[2:], FAKE_SID, "Maya", "maya", "MAYA", "Chen", "CHEN", "oak street",
+                   "Oak Street", "@example", "example dot com", "0142 ", CALLER, "2065550143", "206555"):
+        assert leaked not in raw, leaked
+    data = json.loads(raw)
+    assert data["session"]["sessionId"] == "••••cdef"
+    assert data["transcript"] and data["caseRevisions"][0]["data"]["owner"] == "••••"
+    assert data["sbar"]["patient"]["petName"] == "Biscuit"
+
+
+def test_the_audit_export_of_a_transferred_call_redacts_the_transfer_and_keeps_the_clinic(vet_client):
+    call = transferred_call(vet_client)
+    vet_presses(vet_client, call, "1")
+    data = vet_client.get(f"/api/sessions/{PHONE_SID}/audit").json()
+    raw = json.dumps(data)
+    assert PHONE_SID not in raw and PHONE_SID[2:] not in raw and VET not in raw
+    assert data["handoff"]["status"] == "vet_accepted" and data["handoff"]["revisionMatched"] is True
+    _, snap = talk(vet_client, "SIM-clinic-kept", "My 10 kg dog ate a bar of milk chocolate")
+    demo = vet_client.get("/api/sessions/SIM-clinic-kept/audit").text
+    assert "1420 Fairview Ave N" in demo and "SIM-clinic-kept" not in demo
+
+
+def test_redaction_covers_names_call_sids_emails_and_addresses_even_when_split():
+    from server.audit import redact
+    sid = "CA" + "0123456789abcdef" * 2
+    mark = "\u200b"
+    cleaned = redact({"text": f"Ma{mark}ya Chen at {split_by(mark, sid)} or maya{mark}@example.com",
+                      "note": "My name is Jordan Lee, I live at 4412 Stone Way N, Seattle WA 98103"},
+                     set(), names={"Maya Chen", "Jordan Lee"})
+    assert cleaned["text"] == "•••• at •••• or ••••@••••"
+    assert "Jordan" not in cleaned["note"] and "4412" not in cleaned["note"] and "98103" not in cleaned["note"]
+    for clinical in ("2 on the way", "about 7 minute drive", "He ate 3 pieces on the road", "Rev 2 way"):
+        assert redact({"t": clinical}, set())["t"] == clinical
+
+
+# =============================================================== v2.6 adversarial phrasings
+
+@pytest.mark.parametrize(
+    "line,sign",
+    [
+        ("My dog is having a fit", "seizure"),
+        ("My dog ate chocolate. He's never had a seizure before but he's having one now", "seizure"),
+        ("He's gone limp", "collapse"),
+        ("She can't stand up", "collapse"),
+        ("My dog is turning blue", "cyanosis"),
+        ("She's barely breathing", "difficulty breathing"),
+        ("Mi gato no respira", "difficulty breathing"),
+        ("There's a lot of blood", "severe bleeding"),
+        ("He keeps trying to throw up but nothing comes out", "bloated abdomen"),
+    ],
+)
+def test_other_ways_owners_describe_a_red_flag(tmp_path, clock, line, sign):
+    s, turn = engine_case(tmp_path, clock, line)
+    assert turn.ends and sign in s.slots.symptoms, s.slots.symptoms
+
+
+@pytest.mark.parametrize("line", ["Can this give her seizures?", "Will chocolate cause him to have a seizure?"])
+def test_questions_about_what_could_happen_do_not_transfer(tmp_path, clock, line):
+    s, turn = engine_case(tmp_path, clock, "My dog ate chocolate. " + line)
+    assert not turn.ends and s.handoff is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["my 10 kg dog ate 3 ibuprofen (800 mg)", "my 10 kg dog ate 3x800mg ibuprofen", "my 10 kg dog ate ibuprofen 800mg x3",
+     "my 10 kg dog ate 800mg ibuprofen, 3 pills"],
+)
+def test_written_forms_of_three_times_800_mg(tmp_path, clock, line):
+    s, _ = engine_case(tmp_path, clock, line)
+    assert s.case["totalMg"] == 2400, s.case["amount"]
+
+
+def test_a_bare_number_answers_the_how_much_question(tmp_path, clock):
+    s, _ = engine_case(tmp_path, clock, "my 10 kg dog ate ibuprofen", "three")
+    assert s.case["totalMg"] == 600 and s.case["doseMgKg"] == 60.0
+
+
+@pytest.mark.parametrize("line", ["she ate a whole bottle of 800 mg ibuprofen", "my dog got into a bottle of tylenol"])
+def test_a_bottle_of_painkillers_is_an_emergency_without_counting(tmp_path, clock, line):
+    s, turn = engine_case(tmp_path, clock, line)
+    assert turn.ends and "very large" in turn.text and s.case is None
+    assert s.red_flag["signs"] == ["large overdose"]
+    assert "Possible large overdose, quantity unknown." in s.handoff["whisper"]
+
+
+def test_a_live_call_with_no_vet_line_does_not_stay_bridging(client):
+    out = phone_call(client, "My 10 kg dog ate three 800 mg ibuprofen tablets")
+    data = json.dumps(out["snap"]["handoff"]["handoffData"])
+    x = client.post("/twiml/handoff", data={"CallSid": PHONE_SID, "HandoffData": data}).text
+    assert "I couldn't connect you" in x
+    handoff = client.get(f"/api/sessions/{PHONE_SID}").json()["handoff"]
+    assert handoff["status"] == "failed" and handoff["vetLine"] == "no vet line configured"
+
+
+def test_an_outbound_call_matches_the_directory_on_the_person_called(tmp_path, clock):
+    with TestClient(create_app(make_settings(tmp_path, clinic_directory=REAL_CLINIC), clock=clock)) as c:
+        with c.websocket_connect("/ws/relay") as ws:
+            ws.send_json({**setup_frame(PHONE_SID, from_="+13055550000"), "to": CALLER, "direction": "outbound-api"})
+            collect(ws)
+        assert c.get(f"/api/sessions/{PHONE_SID}").json()["directory"] == "verified"
+
+
+def test_model_engines_are_told_never_to_claim_a_reservation():
+    from server.llm import SYSTEM_PROMPT
+    for rule in ("Never say a bay, bed or appointment is reserved", "Never multiply yourself", "888-426-4435"):
+        assert rule in SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize(
+    "line,total_mg",
+    [("my 10 kg dog ate three 800 ibuprofens", 2400), ("my 10 kg dog ate three ibuprofen 800s", 2400),
+     ("my 10 kg dog ate four 200 advil", 800), ("my 10 kg dog ate 10 tylenol 500", 5000),
+     ("my 10 kg dog ate two 500 tylenol", 1000), ("my 10 kg dog ate 800 ibuprofen", 800),
+     ("my 10 kg dog ate 4 advil", 800)],
+)
+def test_standard_strengths_said_without_mg_are_never_counted_as_tablets(tmp_path, clock, line, total_mg):
+    s, _ = engine_case(tmp_path, clock, line)
+    assert s.case["totalMg"] == total_mg, s.case["amount"]
+
+
+@pytest.mark.parametrize("line,sign", [("He isn't responding", "unconscious"), ("She doesn't respond to me", "unconscious"),
+                                       ("He's not moving", "unconscious"), ("The blood won't stop", "severe bleeding"),
+                                       ("He's bleeding from his nose", "severe bleeding")])
+def test_unresponsive_and_bleeding_phrasings(tmp_path, clock, line, sign):
+    s, turn = engine_case(tmp_path, clock, line)
+    assert turn.ends and sign in s.slots.symptoms
+
+
+@pytest.mark.parametrize("line", ["He's not moving much", "He's responding fine", "She's moving around normally"])
+def test_mild_movement_remarks_do_not_transfer(tmp_path, clock, line):
+    s, turn = engine_case(tmp_path, clock, "My dog ate dark chocolate. " + line)
+    assert not turn.ends

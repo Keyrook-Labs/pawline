@@ -36,6 +36,8 @@ class Settings:
     twilio_twiml_app_sid: str | None = None
     twilio_from_number: str | None = None
     er_vet_number: str | None = None
+    # Real clinics the line may name to a caller: inline JSON or a file path (see server/directory.py).
+    clinic_directory: str | None = None
 
     anthropic_api_key: str | None = None
     anthropic_model: str = "claude-haiku-4-5"
@@ -84,6 +86,7 @@ def load_settings() -> Settings:
         twilio_twiml_app_sid=env("TWILIO_TWIML_APP_SID") or None,
         twilio_from_number=env("TWILIO_FROM_NUMBER") or None,
         er_vet_number=env("ER_VET_NUMBER") or None,
+        clinic_directory=env("PAWLINE_CLINIC_DIRECTORY_JSON") or None,
         anthropic_api_key=env("ANTHROPIC_API_KEY") or None,
         anthropic_model=env("ANTHROPIC_MODEL") or "claude-haiku-4-5",
         openai_api_key=env("OPENAI_API_KEY") or None,

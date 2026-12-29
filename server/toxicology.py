@@ -413,10 +413,13 @@ SEVERITY: dict[str, tuple[str | None, ...]] = {
     "dog": (VALLEY_LILY, None, *OXALATE_LILIES, TRUE_LILY, "peruvian_lily"),
 }
 
-CRITICAL_SIGNS = {"tremors", "seizure", "collapse", "unconscious", "difficulty breathing", "pale gums"}
+# Life-threatening red flags: an active one sends the call to a vet at once, whatever is known about toxin or weight.
+CRITICAL_SIGNS = {"tremors", "seizure", "collapse", "unconscious", "difficulty breathing", "pale gums", "cyanosis",
+                  "severe bleeding", "bloated abdomen"}
 URGENT_SIGNS = {"racing heart", "vomiting blood", "wobbling", "lethargy", "facial swelling"}
 MILD_SIGNS = {"vomiting", "diarrhea", "drooling", "restlessness", "mouth pain"}
-NO_EMESIS_SIGNS = {"seizure", "collapse", "unconscious", "difficulty breathing", "tremors", "lethargy", "wobbling"}
+NO_EMESIS_SIGNS = {"seizure", "collapse", "unconscious", "difficulty breathing", "tremors", "lethargy", "wobbling",
+                   "cyanosis", "bloated abdomen"}
 
 
 def find_toxins(text: str) -> tuple[list[str], list[str], str | None]:
@@ -454,6 +457,29 @@ def is_dose_independent(toxin_key: str | None, species: str | None) -> bool:
     """True when any exposure sets the tier, so a mg/kg figure would be meaningless."""
     tox, sp = TOXINS.get(toxin_key or ""), normalize_species(species)
     return bool(tox and sp and tox.any_exposure[sp])
+
+
+_GRAMS = {"mg": 0.001, "g": 1.0, "oz": 28.3495}
+
+
+def mass_to_unit(tox: Toxin, amount: float, unit: str) -> tuple[float, str]:
+    """A weighed amount in a unit this toxin is scored in: "1 g" of a drug is 1000 mg, never one tablet."""
+    if unit in _GRAMS and unit not in tox.mg_per_unit:
+        grams = amount * _GRAMS[unit]
+        if "g" in tox.mg_per_unit:
+            return grams, "g"
+        if "mg" in tox.mg_per_unit:
+            return grams * 1000, "mg"
+    return amount, unit
+
+
+def per_item_mg(tox: Toxin, size: float, size_unit: str) -> float:
+    """mg of the compound in one item of a stated size.
+
+    For a food ("100 g bar") the size is the weight of the food. For a drug ("800 mg tablet") it is the drug itself.
+    """
+    grams = size * _GRAMS[size_unit]
+    return grams * tox.mg_per_unit["g"] if "g" in tox.mg_per_unit else grams * 1000
 
 
 def normalize_species(value: str | None) -> str | None:
@@ -645,11 +671,16 @@ def assess(
     caustic: bool = False,
     parts: Iterable[str] = (),
     also: Iterable[str] = (),
+    size: float | None = None,
+    size_unit: str | None = None,
 ) -> dict:
     """Score one exposure. Dose-independent toxins need neither weight nor amount and report no mg/kg.
 
     ``parts`` are the routes of a plant exposure (petal, pollen, vase water...). ``also`` are other exposures the
     caller named: they are flagged for the vet, and a second plant can only raise the tier.
+
+    ``size`` is the stated strength or weight of each item ("800 mg" tablets, "100 g" bars). ``amount`` then counts
+    items, and the total is count × size before it is divided by body weight.
     """
     if toxin_key not in TOXINS:
         raise ValueError(f"unknown toxin '{toxin_key}'")
@@ -665,6 +696,9 @@ def assess(
     if (amount is None and not independent) or (amount is not None and amount < 0):
         raise ValueError("amount must be >= 0")
     unit = unit or tox.default_unit
+    size = size if size and size > 0 and size_unit in _GRAMS and not independent else None
+    if size is None and amount is not None:
+        amount, unit = mass_to_unit(tox, amount, unit)
     if unit not in tox.mg_per_unit:
         unit = tox.default_unit
     symptoms = sorted(set(symptoms))
@@ -682,10 +716,16 @@ def assess(
         formula = f"Any exposure: {amount_text} (dose-independent)"
         band = bands[0]
     else:
-        total_mg = amount * tox.mg_per_unit[unit]
+        per_mg = tox.mg_per_unit[unit] if size is None else per_item_mg(tox, size, size_unit)
+        total_mg = amount * per_mg
         dose = total_mg / weight_kg
-        amount_text = format_amount(amount, unit)
-        formula = f"{amount_text} × {tox.mg_per_unit[unit]:g} mg = {total_mg:.0f} mg ÷ {weight_kg:.2f} kg"
+        if size is None:
+            amount_text = format_amount(amount, unit)
+            formula = f"{amount_text} × {per_mg:g} mg = {total_mg:.0f} mg ÷ {weight_kg:.2f} kg"
+        else:
+            single, plural = UNIT_LABEL.get(unit, (unit, unit + "s"))
+            amount_text = f"{amount:g} × {size:g} {size_unit} {single if amount <= 1 else plural}"
+            formula = f"{amount_text} = {total_mg:.0f} mg ÷ {weight_kg:.2f} kg"
         band = _band_for(bands, round(dose, 1))  # the tier always matches the figure that is shown
     dose_tier = band.tier
     floor = symptom_floor(symptoms)
@@ -731,11 +771,13 @@ def assess(
         "amountText": amount_text,
         "exposureParts": parts,
         "alsoReported": [TOXINS[k].name for k in also],
-        "mgPerUnit": None if independent else round(tox.mg_per_unit[unit], 2),
+        "mgPerUnit": None if independent else round(per_mg, 2),
+        "itemSize": None if size is None else f"{size:g} {size_unit}",
         "totalMg": None if total_mg is None else round(total_mg, 1),
         "doseMgKg": None if dose is None else round(dose, 1),
         "formula": formula,
-        "assumption": XYLITOL_ASSUMPTION if toxin_key == "xylitol" and unit == "piece" and dose is not None else "",
+        "assumption": (XYLITOL_ASSUMPTION if toxin_key == "xylitol" and unit == "piece" and dose is not None
+                       and size is None else ""),
         "anyExposure": independent,
         "band": band.label,
         "expectedSigns": band.signs,

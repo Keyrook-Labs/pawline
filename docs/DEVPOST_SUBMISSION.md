@@ -1,7 +1,7 @@
 # Pawline · Devpost submission
 
 **Track:** 1, The Voice AI Agent
-**Tagline:** After-hours pet poison triage by phone: exact mg/kg math, safe advice, and a warm handoff to a real ER vet.
+**Tagline:** After-hours pet poison triage by phone: exact mg/kg math, safe advice, and a real ER vet who presses 1 to take the call.
 
 ## Inspiration
 
@@ -12,69 +12,71 @@ version of the same problem: a few grains of lily pollen can destroy their kidne
 
 ## What it does
 
-Pawline answers a phone number through Twilio ConversationRelay. It verifies the pet with a keypad PIN (even while it
-is still talking), asks only for missing facts, and runs a deterministic toxicology engine for 12 modeled household toxins
-in dogs and cats (including chocolate, dog xylitol/birch sugar, ibuprofen, acetaminophen, grapes/raisins, and explicit
-separation of true nephrotoxic *Lilium/Hemerocallis* lilies from calcium-oxalate Peace/Calla lilies, mild-GI Peruvian
-lilies, and cardiac-glycoside Lily of the Valley). It tells the owner the dose, the tier (`SAFE_MONITOR`, `VET_CALLBACK`, `URGENT_ER`, `CRITICAL_ER`) and
-what not to do, opens a triage case holding an ER intake bay, and texts a care card the ER nurse can read at the door.
+Pawline answers a phone number through Twilio ConversationRelay. It verifies the pet with a keypad PIN (even while it is
+still talking), asks only for missing facts, and runs a deterministic toxicology engine for 12 modeled household toxins
+in dogs and cats (chocolate, dog xylitol/birch sugar, ibuprofen, acetaminophen, grapes/raisins, and an explicit split of
+true nephrotoxic *Lilium/Hemerocallis* lilies from Peace, Calla and Peruvian lilies and Lily of the Valley). Counts
+multiply strengths: "three 800 mg ibuprofen tablets" is 2,400 mg, 240 mg/kg for a 10 kg dog. It tells the owner the
+dose, the tier and what not to do, opens a case and texts a care card.
 
-When the panicked owner interrupts with a correction, Pawline rolls back the speech the caller never heard, recalculates,
-amends the case to a new revision with a field-by-field diff, and resends the SMS. Critical cases end the relay with
-`handoffData`; Twilio dials the on-call ER veterinarian, who hears a private whisper briefing before the owner is bridged.
-Callers can switch between English and Spanish mid-call.
+**Red flags never wait for a dose.** A seizure, collapse, breathing distress, heavy bleeding, a swollen belly or blue
+gums goes to the vet on that turn, whatever is known about the toxin or the weight.
 
-For a cat and a true lily there is no dose to compute. Pawline marks it critical on the first report, at any weight,
-says never to induce vomiting, asks once about pollen and vase water, and transfers to the ER vet on the next words (or
-after 45 seconds of silence) with a decontamination and IV fluid plan.
+When the owner interrupts with a correction, Pawline rolls back the speech the caller never heard, recalculates, and
+amends the case to a new revision with a field-by-field diff.
 
-For the ER team, the console writes the case as a **1-page Veterinary ER SBAR intake sheet**, previewed on screen and
-printed from the same layout: a RED or AMBER acuity banner, species and weight, the exact toxin math or the feline lily
-contraindication with its sources, the Rev 1 → Rev 2 trail, an owner Do / Don't checklist and the incoming ETA. A 4-step
-journey bar shows where the call stands: Species & Intake → Toxin / Dose Eval → Barge-in Re-check → ER SBAR Handoff.
+**The vet accepts the call.** For critical cases Twilio dials the on-call ER veterinarian with
+`<Dial action="/twilio/dial-status"><Number url="/twilio/vet-whisper">`. The vet hears the current revision's SBAR
+inside `<Gather numDigits="1">` ("…revision 2: 10 kilogram dog, 240 milligrams per kilogram ibuprofen, critical tier…
+Press 1 to accept and join the pet owner now"). Only **1** bridges the owner. A connected owner is thanked; if nobody
+accepts, the owner is told plainly and sent to the nearest ER. The console shows `Bridging (Whispering Rev 2 to Vet)`
+and then `Vet Pressed 1 · Accepted & Connected`, and checks off the handoff only then.
 
-Nobody has to take the voice agent's word for a dose. **Toxin Guide** in the console header runs a live what-if check on
-the same deterministic engine for any of the 12 toxins, with the arithmetic, `GREEN` / `AMBER` / `RED` urgency,
-mechanism, emesis contraindications and linked Merck Veterinary Manual / FDA sources. The same data is served by
-`GET /api/toxicology/catalog` and `POST /api/toxicology/check`, with no model in the loop.
+**Honest routing.** The demo clinic list is invented (Seattle 555 numbers), so it appears only in the simulator,
+labelled as a demo with a simulated bay. A phone caller hears a clinic the operator configured, or "your nearest 24-hour
+emergency animal hospital" and ASPCA Poison Control. Pawline never says a bed is reserved.
 
-The handoff also leaves the console: **Export SBAR (.md)** saves the case as Markdown for an EHR note or a Slack thread,
-with phone numbers, tokens, PIN digits and the owner's name removed and record text escaped. **Export Audit Log (.json)**
-in the protocol inspector downloads the relay frames, tool latencies and case revisions, redacted on the server. Both
-exports strip invisible Unicode characters first, so a zero-width space or soft hyphen can't split a phone number or a
-key past redaction, and Spanish text stays as written. And the public browser
-simulator is fenced off from real calls: it can only name `SIM-…` sessions (anything else is closed with `1008`), never
-takes over the operator's live feed from a phone call, and never sends a real text.
+For a cat and a true lily there is no dose to compute. Pawline marks it critical on the first report, at any weight, says
+never to induce vomiting, asks once about pollen and vase water, and transfers on the next words (or after 45 seconds).
+
+For the ER team, the console writes a **1-page Veterinary ER SBAR intake sheet**: a RED or AMBER acuity banner, species
+and weight, the exact toxin math or the feline lily contraindication with sources, the revision trail, an owner
+Do / Don't checklist and the transfer status. **Watch Live Calls** lets anyone follow a phone call from the console as it
+happens. **Toxin Guide** checks any of the 12 toxins on the same engine, with Merck and FDA sources.
+
+**Export SBAR (.md)** and **Export Audit Log (.json)** hold no owner name, Twilio CallSid or other SIDs, phone number,
+email, caller address, PIN or key, including forms split by invisible Unicode characters.
 
 ## Try it in 25 seconds
 
-- `?demo=1` · **Biscuit** (dog, 18 kg) ate three bars of 70% dark chocolate: 57.0 mg/kg, urgent. Mid-answer the owner cuts
-  in (“¡Espera! Wait, it was baking chocolate”) and says he's shaking. The dose becomes 86.7 mg/kg, critical.
-- `?demo=2` · **Mochi** (cat, 4.2 kg) chewed an Easter lily petal: critical at once. The owner cuts in: she also licked
-  the vase water 30 minutes ago. Decontamination, 48–72 h of IV fluids, and the vet handoff opens.
+- `?demo=1` · **Biscuit** (dog, 18 kg) ate three bars of 70% dark chocolate: 57.0 mg/kg, urgent. Mid-answer the owner
+  cuts in (“¡Espera! Wait, it was baking chocolate… he's shaking”): 86.7 mg/kg, critical. The simulated vet hears the
+  Rev 2 whisper and presses 1.
+- `?demo=2` · **Mochi** (cat, 4.2 kg) chewed an Easter lily petal: critical at once. She also licked the vase water:
+  decontamination, 48–72 h of IV fluids, and the vet presses 1.
+- Or **Answer Line (Demo)** and type "My dog ate dark chocolate and is having a seizure".
+- On a real phone: click **Watch Live Calls**, then call.
 
-Then open **Toxin Guide**: it starts on the case you just watched and shows the same figure.
-
-Or pick the case in the header and click **Demo Call ▶**. The replays drive the live `/ws/relay` socket on a fresh,
-unsaved session, so they never touch real cases.
+The replays drive the live `/ws/relay` socket on a fresh, unsaved session, so they never touch real cases.
 
 ## How we built it
 
 - **Twilio:** ConversationRelay (`interruptible`, `reportInputDuringAgentSpeech="any"`, DTMF, `<Language>` for en-US and
-  es-US with Google Neural2), `language` and `end` messages, `<Connect action>` handoff, `<Dial><Number url>` whisper,
-  Programmable SMS, Voice JS SDK for WebRTC, REST outbound calls, signature validation on HTTP and WebSocket.
+  es-US with Google Neural2), `language` and `end` messages, `<Connect action>` handoff, `<Number url>` call screening with
+  `<Gather numDigits="1">`, `<Dial action>` outcome handling, Programmable SMS, Voice JS SDK for WebRTC, REST outbound
+  calls, signature validation on HTTP and WebSocket.
 - **Backend:** Python, FastAPI, SQLite in WAL mode; six audited tools; pluggable engines (deterministic offline engine,
   Claude Haiku 4.5, GPT-4.1 mini) that never compute doses themselves.
-- **Console:** React 19 + TypeScript + Vite. A bespoke SVG threshold meter with the Rev 1 → Rev 2 jump, an ER bay map,
-  triage chart with revision diff, SMS, SBAR and whisper cards, a bilingual transcript with struck-through rolled-back
-  speech, a protocol inspector showing every relay frame, and quiet WebAudio line tones (never OS speech).
-- **Tests:** 254 pytest tests (dose maths, true vs false lily separation, dog xylitol/birch sugar, species guard,
-  no-home-emesis rule, the toxicology reference API and its input validation, simulator isolation, server-redacted audit
-  JSON export and its invisible-character bypasses, TwiML, HMAC, PIN lockout, barge-in, handoff, silence fallback, Spanish,
-  both replays) and 209 Vitest tests (replay parity, SBAR and intake sheet, SBAR Markdown redaction and escaping, Toxin
-  Guide, audit export client, journey steps, tone gating, DTMF, speech slicing, meter projection, diff parsing, CSS
-  hygiene) — **463 tests total**. The web
-  tests format fixtures that backend tests check against the live engine and API.
+- **Console:** React 19 + TypeScript + Vite. A bespoke SVG threshold meter with the Rev 1 → Rev 2 jump, a labelled ER
+  directory, triage chart with revision diff, SMS, SBAR and press-1 transfer views, Watch Live Calls, a bilingual
+  transcript with struck-through rolled-back speech, a protocol inspector, and quiet WebAudio line tones (never OS speech).
+- **Tests:** 366 pytest tests (dose maths and count × strength, red flags and what must not count as one, the transfer
+  state machine and its TwiML, DTMF 1 / decline / silence, `DialCallStatus` outcomes, honest directory routing for phone
+  callers, the phone-only live feed, audit redaction of names and CallSids, lily separation, simulator isolation, HMAC,
+  PIN lockout, barge-in, Spanish, both replays) and 243 Vitest tests (the journey bar never checks off a ringing
+  transfer, vet controls on simulator calls only, honest ER directory states, redacted exports, replay parity, SBAR and
+  intake sheet, Toxin Guide) — **609 tests total**. The web tests format fixtures that backend tests check against the
+  live engine and API.
 
 ## Challenges
 
@@ -83,7 +85,11 @@ unsaved session, so they never touch real cases.
   negated substance or amount.
 - Keeping the doctor in charge: the agent never recommends inducing vomiting and lists the contraindications instead.
 - Saying nothing that isn't true. A lily has no dose, so every `mg/kg` figure had to disappear from speech, SMS, whisper
-  and sheet for it, and "lily of the valley" had to stop matching the true-lily rule.
+  and sheet for it, and "lily of the valley" had to stop matching the true-lily rule. Our demo clinics are invented, so a
+  real caller must never hear them, and nothing anywhere may claim a bed is reserved.
+- Knowing whether the vet really took the call. Twilio bridges when screening TwiML ends without a hangup, and can report
+  `completed` for a voicemail box, so only an explicit 1 connects and only an accepted, completed call counts.
+- "Three 800 mg tablets" versus "800 mg": one reading is 240 mg/kg and the other 80 mg/kg.
 - Knowing which animal the caller means when the record on file is a dog and the cat chewed the lily.
 - Redacting around characters nobody can see. A zero-width space inside a phone number defeats the pattern, so it has
   to be removed first. But removing one that sat between "Call" and the number glues the two into one word, which defeats
@@ -91,12 +97,12 @@ unsaved session, so they never touch real cases.
 
 ## What we're proud of
 
-The barge-in moment: the caller cuts in, the needle jumps from 57.0 to 86.7 mg/kg, the case becomes Rev 2, and a vet's
-phone rings with a briefing, in about two seconds.
+The barge-in moment: the caller cuts in, the needle jumps from 57.0 to 86.7 mg/kg, the case becomes Rev 2, the vet's
+phone rings with the Rev 2 briefing, and the console waits, visibly, until a human presses 1.
 
 ## What's next
 
-Clinic-specific ER rosters and live wait times, ASPCA/Pet Poison Helpline referral integration, more toxins
+A clinic booking API so a configured clinic can confirm intake, live wait times, more toxins
 (rodenticides, permethrin in cats, cannabis edibles) and a reviewed threshold table signed off by a DVM.
 
 ## Disclaimer
@@ -108,4 +114,5 @@ reference values and must be reviewed by a licensed veterinarian before clinical
 
 - Demo video: *(YouTube link)*
 - Repository: https://github.com/Keyrook-Labs/pawline
-- Screenshots: `docs/screenshot-console.png`, `docs/screenshot-sbar.png`, `docs/screenshot-toxin-guide.png`
+- Screenshots: `docs/screenshot-console.png`, `docs/screenshot-handoff.png`, `docs/screenshot-live.png`,
+  `docs/screenshot-sbar.png`, `docs/screenshot-toxin-guide.png`

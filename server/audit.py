@@ -1,8 +1,10 @@
-"""Redacted export of one call, for reading offline: relay frames, tool timings, case revisions and SBAR fields.
+"""Redacted export of one call, for reading offline: relay frames, transcript, tool timings, case revisions, the vet
+transfer and SBAR fields.
 
-Redaction happens here, so the downloaded file is clean whoever asked for it. PINs, phone numbers and account
-identifiers are masked; settings and credentials are never read. Invisible characters are removed before matching, so
-they cannot split a number or a key past the patterns.
+Redaction happens here, so the downloaded file is clean whoever asked for it. PINs, owner names, phone numbers, emails,
+street addresses, Twilio SIDs (CallSid included) and API keys are masked; settings and credentials are never read.
+Clinic addresses stay, since they are where the pet is going. Invisible characters are removed before matching, so they
+cannot split a number or a key past the patterns.
 """
 
 from __future__ import annotations
@@ -10,16 +12,23 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterable
 
 from . import __version__
+from .db import SEED_CLINICS
 from .session import CallSession
 
 SCHEMA = "pawline.audit/v1"
 MASK = "••••"
-REDACTION_NOTE = "PIN digits, phone numbers and account identifiers are masked. No credentials are included."
-SECRET_KEYS = {"pin", "buffer", "accountSid", "callerName"}
-PHONE_KEYS = {"from", "to", "caller", "called", "forwardedFrom"}
+REDACTION_NOTE = ("PIN digits, owner names, phone numbers, emails, street addresses, Twilio SIDs and API keys are "
+                  "masked. Clinic addresses are kept. No credentials are included.")
+SECRET_KEYS = {"pin", "buffer", "accountsid", "callername", "owner", "ownername", "owner_name", "owner_phone", "email"}
+PHONE_KEYS = {"from", "to", "caller", "called", "forwardedfrom"}
+# Identifiers keep their last four characters, so frames can still be matched to each other.
+SID_KEYS = {"callsid", "sessionid", "parentcallsid", "dialcallsid", "streamsid", "messagesid", "smssid", "sid"}
+ADDRESS_KEYS = {"address", "erclinicaddress", "street", "city", "zip", "zipcode", "postalcode", "callercity",
+                "callerstate", "callerzip", "fromcity", "fromstate", "fromzip", "tocity", "tostate", "tozip"}
+PUBLIC_ADDRESSES = frozenset(c["address"] for c in SEED_CLINICS)
 ACUITY = {"CRITICAL_ER": "RED", "URGENT_ER": "AMBER", "VET_CALLBACK": "AMBER", "SAFE_MONITOR": "GREEN"}
 
 # Characters nobody sees: Unicode format (Cf) and default-ignorable code points, plus non-whitespace controls.
@@ -49,12 +58,32 @@ _PHONES = (
 PHONE_RE = re.compile("|".join(before + number + after for before, number, after in _PHONES))
 # "My PIN is 2 4 0 9" or "the code is two four zero nine": masked even if it is not a PIN on file.
 SPOKEN_PIN_RE = _spoken_pin(r"\b(?:pin|code|c[oó]digo)\b", r"\b")
-ACCOUNT_RE = re.compile(r"\b(?:AC|SK)[0-9a-fA-F]{32}\b|\bsk-[A-Za-z0-9_-]{16,}")
+# Twilio SIDs (account, call, key, message, recording, virtual agent...) and model provider keys.
+_SID = r"(?:AC|AP|CA|CF|MM|MZ|PN|RE|SK|SM|VX)[0-9a-fA-F]{32}"
+ACCOUNT_RE = re.compile(rf"\b{_SID}\b|\bsk-[A-Za-z0-9_-]{{16,}}")
 # Text that carried hidden characters is matched without guards: removing those can glue a secret to its neighbour
 # ("call" + U+200B + the number). A phone match then takes the rest of its digit run with it.
 GLUED_PHONE_RE = re.compile("(?:" + "|".join(number for _, number, _ in _PHONES) + r")\d*")
 GLUED_SPOKEN_PIN_RE = _spoken_pin(r"(?:pin|code|c[oó]digo)(?![a-z])", "")  # "Pinscher 1026 mg" is still no PIN
-GLUED_ACCOUNT_RE = re.compile(r"(?:AC|SK)[0-9a-fA-F]{32}|sk-[A-Za-z0-9_-]{16,}")
+GLUED_ACCOUNT_RE = re.compile(rf"{_SID}|sk-[A-Za-z0-9_-]{{16,}}")
+
+# Written and dictated emails: "maya@example.com", "maya at example dot com".
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b[\w.+-]+\s+(?:at|arroba)\s+[\w-]+(?:\s+(?:dot|punto)\s+[\w-]+)*"
+                      r"\s+(?:dot|punto)\s+(?:com|net|org|edu|io|co|us)\b", re.IGNORECASE)
+_UNITS = r"(?:minutes?|mins?|hours?|hrs?|miles?|mi|mg|kg|lbs?|pounds?|grams?|oz|bars?|tablets?|pills?|squares?|pieces?)\b"
+_APT = r"(?:,?\s*(?:apt|apartment|unit|suite|ste)\.?\s*[\w-]+|,?\s*#\s*[\w-]+)?"
+ADDRESS_RE = re.compile(
+    # "12 oak street": a full street word in any case. "7 minute drive" and "2 on the way" are not addresses.
+    rf"(?i:\b\d{{1,6}}[a-z]?\s+(?:(?!{_UNITS}|ago\b|of\b|the\b|on\b|in\b|at\b)[\w.'-]+\s+){{1,4}}?"
+    rf"(?:street|avenue|boulevard|road|lane|court|terrace|parkway|highway)\b\.?{_APT})"
+    # "1420 Fairview Ave N": abbreviations only after capitalised names.
+    rf"|\b\d{{1,6}}\s+(?:[NSEW]\.?\s+)?(?:[A-ZÀ-Þ0-9][\w.'-]*\s+){{1,4}}?"
+    rf"(?:St|Ave|Av|Rd|Blvd|Dr|Drive|Ln|Ct|Way|Pl|Place|Cir|Circle|Pkwy|Hwy)\b\.?(?:\s+(?:N|S|E|W|NE|NW|SE|SW)\b)?"
+    rf"(?i:{_APT})"
+    r"|(?i:\b(?:calle|avenida|av\.|carrera|paseo)\s+(?:[\wÀ-ÿ'.-]+\s+){0,4}?(?:n[uú]mero\s+|no\.\s*|#\s*)?\d{1,6}\b)"
+    r"|\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b"
+)
+NAME_INTRO_RE = re.compile(r"(?i:\b(?:my name is|my name's|me llamo|mi nombre es))\s+([^\W\d_][\w'’-]+(?:\s+[A-ZÀ-Þ][\w'’-]+){0,2})")
 
 
 def _iso(at: float) -> str:
@@ -68,42 +97,102 @@ def entered_pins(s: CallSession) -> set[str]:
     return {pin for pin in tried if len(pin) >= 4 and pin.isdigit()}
 
 
-def _mask(text: str, pins: set[str], glued: bool) -> str:
+def name_patterns(names: Iterable[str], glued: bool) -> list[re.Pattern[str]]:
+    """Each full name, then each part of it, as whole words: "Maya Chen", "Maya", "Chen"."""
+    found: list[re.Pattern[str]] = []
+    wanted: list[str] = []
+    for name in names:
+        full = " ".join(HIDDEN_RE.sub("", name).split())
+        if len(full) >= 2:
+            wanted += [full, *(part for part in re.split(r"[\s,]+", full) if len(part) >= 2)]
+    for word in sorted(dict.fromkeys(wanted), key=len, reverse=True):
+        body = r"\s+".join(map(re.escape, word.split()))
+        flags = re.IGNORECASE if len(word) >= 3 else 0  # "Al" or "Jo" only as written
+        found.append(re.compile(body if glued else rf"(?<![\w]){body}(?![\w])", flags))
+    return found
+
+
+def _mask_addresses(text: str, public: frozenset[str]) -> str:
+    """Caller addresses go; the clinic's stays, since it is where the pet is headed."""
+    kept: list[str] = []
+    for address in sorted(public, key=len, reverse=True):
+        if address and address in text:
+            text = text.replace(address, chr(0xE000 + len(kept)))
+            kept.append(address)
+    text = ADDRESS_RE.sub(MASK, text)
+    for i, address in enumerate(kept):
+        text = text.replace(chr(0xE000 + i), address)
+    return text
+
+
+def _mask(text: str, pins: set[str], glued: bool, names: list[re.Pattern[str]], public: frozenset[str],
+          ids: tuple[str, ...]) -> str:
+    for session_id in ids:  # a simulator session ID opens that call's feed, wherever it is quoted
+        text = text.replace(session_id, f"{MASK}{session_id[-4:]}")
     if glued:
         text = GLUED_ACCOUNT_RE.sub(MASK, text)  # before an unguarded pattern can bite digits out of a key
+    text = EMAIL_RE.sub(f"{MASK}@{MASK}", text)
+    text = _mask_addresses(text, public)
     # Phones first: a PIN pass could otherwise break a number apart and leave the rest of it in the file.
     text = (GLUED_PHONE_RE if glued else PHONE_RE).sub(lambda m: f"{MASK} {m.group()[-4:]}", text)
     text = (GLUED_SPOKEN_PIN_RE if glued else SPOKEN_PIN_RE).sub(lambda m: m.group(1) + MASK, text)
     for pin in pins:
         digits = _SEP.join(pin)
         text = re.sub(digits if glued else rf"(?<![0-9A-Za-z]){digits}(?![0-9A-Za-z])", MASK, text)
+    for pattern in names:
+        text = pattern.sub(MASK, text)
     return text if glued else ACCOUNT_RE.sub(MASK, text)
 
 
-def redact(value: Any, pins: set[str], key: str | None = None) -> Any:
-    if isinstance(value, dict):
-        return {k: redact(v, pins, k) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [redact(v, pins, key) for v in value]
-    if value in (None, ""):
-        return value
-    if key == "digit":
-        return "•"
-    if key in SECRET_KEYS:
-        return MASK
-    if not isinstance(value, str):
-        return value
-    text = HIDDEN_RE.sub("", value)
-    glued = text != value
-    if key in PHONE_KEYS and sum(c.isdigit() for c in text) >= 7:
-        return f"{MASK} {text[-4:]}"
-    text = _mask(text, pins, glued)
-    # Fullwidth and other compatibility forms hide digits and letters from the patterns. Fold them and look again, but
-    # keep the original characters (º, ½) unless that turns something up.
-    folded = unicodedata.normalize("NFKC", text)
-    if folded != text and (masked := _mask(folded, pins, glued)) != folded:
-        return masked
-    return text
+def redact(value: Any, pins: set[str], key: str | None = None, *, names: Iterable[str] = (),
+           public: Iterable[str] = PUBLIC_ADDRESSES, ids: Iterable[str] = ()) -> Any:
+    names, public = tuple(names), frozenset(public)
+    compiled = {False: name_patterns(names, False), True: name_patterns(names, True)}
+    ids = tuple(sorted((i for i in ids if i and len(i) >= 8), key=len, reverse=True))
+
+    def walk(value: Any, key: str | None) -> Any:
+        if isinstance(value, dict):
+            return {k: walk(v, k) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [walk(v, key) for v in value]
+        if value in (None, ""):
+            return value
+        lowered = (key or "").lower()
+        if lowered == "digit":
+            return "•"
+        if lowered in SECRET_KEYS or (lowered == "buffer"):
+            return MASK
+        if not isinstance(value, str):
+            return value
+        text = HIDDEN_RE.sub("", value)
+        glued = text != value
+        if lowered in PHONE_KEYS and sum(c.isdigit() for c in text) >= 7:
+            return f"{MASK} {text[-4:]}"
+        if lowered in SID_KEYS:
+            return f"{MASK}{text[-4:]}" if len(text) > 8 else MASK
+        if lowered in ADDRESS_KEYS and text not in public:
+            return MASK
+        text = _mask(text, pins, glued, compiled[glued], public, ids)
+        # Fullwidth and other compatibility forms hide digits and letters from the patterns. Fold them and look again,
+        # but keep the original characters (º, ½) unless that turns something up.
+        folded = unicodedata.normalize("NFKC", text)
+        if folded != text and (masked := _mask(folded, pins, glued, compiled[glued], public, ids)) != folded:
+            return masked
+        return text
+
+    return walk(value, key)
+
+
+def owner_names(s: CallSession, on_file: Iterable[str] = ()) -> set[str]:
+    """Every owner this call could name: records it touched, all owners on file, and self-introductions."""
+    names = {(s.pet or {}).get("owner")}
+    names |= {r["data"].get("owner") for r in s.revisions}
+    names |= {(t["result"].get("pet") or {}).get("owner") for t in s.tools if isinstance(t.get("result"), dict)}
+    names |= set(on_file)
+    for entry in s.transcript:
+        if entry["role"] == "caller":
+            names |= set(NAME_INTRO_RE.findall(entry["text"]))
+    return {n for n in names if n}
 
 
 def _sbar(s: CallSession) -> dict | None:
@@ -133,7 +222,8 @@ def _sbar(s: CallSession) -> dict | None:
     }
 
 
-def build_audit(s: CallSession, engine: str, now: float) -> dict:
+def build_audit(s: CallSession, engine: str, now: float, owners: Iterable[str] = (),
+                clinic_addresses: Iterable[str] = ()) -> dict:
     frames, tools = list(s.frames), list(s.tools)
     first = frames[0]["at"] if frames else 0.0
     dropped = s.frames_seen - len(frames)
@@ -167,7 +257,17 @@ def build_audit(s: CallSession, engine: str, now: float) -> dict:
             {"revision": r["revision"], "reason": r["reason"], "at": _iso(r["at"]), "diff": r["diff"], "data": r["data"]}
             for r in s.revisions
         ],
+        "transcript": [{k: t.get(k) for k in ("role", "text", "lang", "kind", "spoken", "rolledBack")}
+                       for t in s.transcript],
+        "handoff": s.handoff and {k: s.handoff.get(k) for k in (
+            "status", "reason", "caseId", "revision", "vetLine", "whisper", "events", "acceptedAt", "acceptedRevision",
+            "revisionMatched")},
+        "redFlag": s.red_flag,
         "sbar": _sbar(s),
         "sms": [{k: m.get(k) for k in ("caseId", "revision", "status", "to", "body")} for m in s.sms],
     }
-    return redact(export, entered_pins(s))
+    public = PUBLIC_ADDRESSES | set(clinic_addresses) | {c.get("address") for c in s.clinics if c.get("address")}
+    public |= {r["data"].get("erClinicAddress") for r in s.revisions if r["data"].get("erClinicAddress")}
+    setup_ids = [f["data"].get(k) for f in frames if f["data"].get("type") == "setup" for k in ("callSid", "sessionId")]
+    ids = [s.session_id, *(str(i) for i in setup_ids if i)]
+    return redact(export, entered_pins(s), names=owner_names(s, owners), public=public, ids=ids)

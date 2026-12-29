@@ -3,24 +3,51 @@
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
 Twilio Voice AI Hackathon · Track 1: The Voice AI Agent.
 
-![Pawline triage console after Biscuit's barge-in: the 4-step journey bar, Rev 2 critical escalation, the held ER bay and what changed since Rev 1](docs/screenshot-console.png)
+![Pawline triage console after Biscuit's barge-in: Rev 2 critical escalation, the vet pressed 1 and accepted, the labelled demo ER directory and what changed since Rev 1](docs/screenshot-console.png)
 
 It is 11:30 PM. A caller says *"Biscuit just ate three bars of 70% dark chocolate!"*
 A receptionist can't do `mg/kg` toxicology in their head, and a generic chatbot will guess. Pawline:
 
 1. answers the call on Twilio ConversationRelay (Google Neural2, `en-US` and `es-US`),
 2. verifies the pet by a 4-digit clinic PIN on the keypad (DTMF, accepted even while the agent is talking),
-3. computes the exact dose with a deterministic toxicology engine: `1026 mg ÷ 18.00 kg = 57.0 mg/kg → URGENT_ER`,
-4. opens case **PAW-4091 Rev 1**, holds an ER intake bay and texts a care card,
+3. computes the exact dose with a deterministic toxicology engine: `1026 mg ÷ 18.00 kg = 57.0 mg/kg → URGENT_ER`
+   (and `three 800 mg ibuprofen tablets` is `2400 mg`, never `800 mg`),
+4. opens case **PAW-4091 Rev 1**, texts a care card and sends the owner to a clinic it can honestly name,
 5. when the owner **cuts in** (*"¡Espera! Wait — it was baking chocolate, not the dark bars. Four squares, and he's
    shaking!"*), rolls back the TTS the caller never heard, recalculates to `86.7 mg/kg → CRITICAL_ER`, amends the case to
    **Rev 2** with a field-by-field diff and re-sends the SMS,
-6. ends the relay with `handoffData`, and Twilio's `<Connect action>` dials the on-call ER veterinarian, who hears a
-   **private whisper briefing** before the owner is bridged,
+6. dials the on-call ER veterinarian, who hears the **Rev 2 briefing as a private whisper and presses 1 to accept**.
+   Only then is the owner bridged in. If nobody presses 1, the owner is told so and where to go,
 7. writes the same case up as an **SBAR brief** the ER team can copy, and a **1-page intake sheet** they can print.
+
+Any seizure, collapse, breathing distress, heavy bleeding, swollen belly or blue gums goes to the vet **immediately**,
+before any question about weight or amount.
 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
+
+## What's new in v2.6
+
+- **The vet accepts the call (press 1).** `<Dial action="/twilio/dial-status">` wraps
+  `<Number url="/twilio/vet-whisper">`: the on-call vet hears the current revision's SBAR inside
+  `<Gather numDigits="1">`. **1** bridges the owner; anything else, silence or a voicemail box does not. A connected owner
+  is thanked, and only an unconnected one hears that no vet picked up. The console shows
+  `Bridging (Whispering Rev 2 to Vet)` → `Vet Pressed 1 · Accepted & Connected`, and the journey's handoff step stays
+  unchecked until then.
+- **Red flags never wait for a dose.** *"My dog ate dark chocolate and is having a seizure"* transfers at once instead of
+  asking for a weight. Negated and hypothetical mentions (*"can chocolate cause seizures?"*) don't trigger it.
+- **Count × strength.** *"Three 800 mg ibuprofen tablets"* for a 10 kg dog is `240 mg/kg` (critical), not `80 mg/kg`.
+  *"2 500mg pills"*, *"half a 100g bar"* and a strength given one turn after the count all multiply.
+- **No invented clinic for a real caller.** The seeded Seattle clinics are a labelled demo directory: phone callers never
+  hear them. They hear a clinic you configure, or "your nearest 24-hour emergency animal hospital" and ASPCA Poison
+  Control. Pawline never claims a bed is reserved.
+- **Watch Live Calls.** One button follows incoming phone calls (never simulator calls), with no WebRTC or DevTools.
+- **Exports hold no owner name or CallSid.** Audit JSON, Markdown, the copied brief and the printed sheet mask owner
+  names, `CA…` CallSids, emails and caller addresses, on top of phones, PINs and keys.
+
+![The handoff tab while the vet's phone rings: Bridging (Whispering Rev 2 to Vet), the press-1 flow, and journey step 4 still unchecked](docs/screenshot-handoff.png)
+
+![Watch Live Calls on a Twilio phone call: 240 mg/kg ibuprofen, the vet pressed 1, and no demo clinic for a live caller](docs/screenshot-live.png)
 
 ## What's new in v2.5
 
@@ -91,7 +118,7 @@ python3.12 -m venv .venv
 open http://localhost:8000            # or ?demo=1 (Biscuit) / ?demo=2 (Mochi) to run a guided replay
 ```
 
-Pick **Biscuit** or **Mochi** in the header, click **Answer Line**, then follow the three triage cues under the keypad
+Pick **Biscuit** or **Mochi** in the header, click **Answer Line (Demo)**, then follow the three triage cues under the keypad
 (key the PIN, report the exposure, cut in). The browser line speaks the exact ConversationRelay wire protocol against
 `/ws/relay?sim=1`, so it exercises the same server code as a phone call. The OS voice is **off by default**
 (`OS Voice: Off` in the header): the simulator tracks speech timing for barge-in without playing robotic system TTS.
@@ -107,10 +134,12 @@ For development with hot reload: `cd web && npm run dev` (proxies `/api`, `/ws` 
 | First report | three bars of 70% dark chocolate | chewed a petal off an Easter lily |
 | Rev 1 | 57.0 mg/kg, urgent | any exposure, critical |
 | Barge-in | it was baking chocolate, and he's shaking | she also licked the lily vase water 30 minutes ago |
-| Rev 2 | 86.7 mg/kg, critical, Lake Union | critical, IV fluid plan, Metro (dialysis-capable) |
+| Rev 2 | 86.7 mg/kg, critical, Lake Union (demo) | critical, IV fluid plan, Metro (demo, dialysis-capable) |
+| Ending | the simulated vet hears the Rev 2 whisper and presses 1 | the same |
 
-Open the URL, or pick the case in the header and click **Demo Call ▶**. Each takes about 25 seconds and lands on the vet
-handoff. Switching case while a replay is on screen plays the other one.
+Open the URL, or pick the case in the header and click **Demo Call ▶**. Each takes about 25 seconds and ends with the
+vet accepting. Switching case while a replay is on screen plays the other one. On your own simulator calls, **Vet presses
+1**, **Vet declines** and **No answer** play the vet through the same server state machine Twilio drives.
 
 - It is not a recording. The browser sends real ConversationRelay frames to `/ws/relay?sim=1&demo=1` (or `demo=2`), and
   the tests check that the backend replays the same frame sequence.
@@ -122,22 +151,64 @@ handoff. Switching case while a replay is on screen plays the other one.
 - Line tones (ring, keypad, handoff chime) are WebAudio oscillators and stay silent until you click or press a key.
   Switch them off in the Protocol Inspector. **OS Voice** is off unless you turn it on.
 
+## Vet-accepted warm transfer
+
+```
+caller ─ ConversationRelay end(handoffData) ─▶ /twiml/handoff
+  <Dial action="/twilio/dial-status" timeout="25">
+    <Number url="/twilio/vet-whisper">ER_VET_NUMBER</Number>      vet hears the SBAR, then:
+      <Gather numDigits="1" action="/twilio/vet-whisper-response" timeout="8">
+        1        → <Response/>              bridged: vet_accepted
+        other    → <Hangup/>                vet_declined
+        silence  → <Hangup/>                no_answer (a voicemail box never gets the owner)
+  /twilio/dial-status  accepted + completed → thank the owner; anything else → honest fallback
+```
+
+The whisper is short and leads with revision, patient, dose and tier: *"Pawline urgent triage handoff, revision 2: 10
+kilogram dog, 240 milligrams per kilogram ibuprofen, critical tier. … Press 1 to accept and join the pet owner now."*
+The block above is TwiML shorthand; `server/handoff.py` holds the state machine. Set `ER_VET_NUMBER` to use it.
+
+## Honest clinic routing
+
+| Caller | Told | Never told |
+|---|---|---|
+| Browser simulator, guided replays | the seeded clinics as a **demo directory** with a **simulated** bay | that anything is reserved |
+| Phone, covered by `PAWLINE_CLINIC_DIRECTORY_JSON` | your clinic's name, address and phone, "no bay reserved, call ahead" | the demo clinics, invented waits or bays |
+| Phone, not covered | nearest 24-hour ER, ASPCA Poison Control (888-426-4435), and the on-call vet transfer | any clinic name, address or bay |
+
+```bash
+PAWLINE_CLINIC_DIRECTORY_JSON='[{"name":"Your After-Hours ER","address":"Street, City","phone":"+1…","coverage":"all"}]'
+```
+
+`coverage` is `"all"` or caller-ID prefixes (`["+1206"]`). Details in [Deploy](docs/DEPLOY_TWILIO.md).
+
+## Watch a real phone call
+
+Click **Watch Live Calls**, then dial the Pawline number from any phone. The console says *"Listening for live Twilio
+PSTN calls..."* until the call connects, then shows the transcript, dose, case, routing and vet transfer as they happen.
+Simulator calls never appear in this view. With `CONSOLE_API_KEY` set, enter it in the Inspector first.
+
 ## Vet ER handoff (SBAR)
 
 Once a case is open, the **SMS & Vet Handoff** tab shows a Situation · Background · Assessment · Recommendation brief:
 safety flags (no home emesis, contraindications, allergies), the engine's own dose arithmetic (or why no dose applies),
-the Rev 1 → Rev 2 change, the held bay and an estimated drive time. **Copy SBAR Brief** puts it on the clipboard as plain
-text.
+the Rev 1 → Rev 2 change, where the pet is headed and where the vet transfer stands. The owner's name is withheld.
+**Copy SBAR Brief** puts it on the clipboard as plain text.
 
 **Open 1-page ER sheet** (or journey step 4) previews the intake sheet as a white page, and **Print Intake Sheet** prints
 that same page on Letter or A4. A long call shrinks the type, and condenses a long revision trail, to stay on one page.
 
 **Export SBAR (.md)**, in the same preview, saves `pawline-sbar-<case>.md`: signalment, species and weight, the dose math,
-thresholds and their source, safety flags, a timeline in UTC with the estimated exposure time, the ER bay, ETA and the
-owner checklist. It is built in the browser from the brief on screen. Before anything is written it removes phone numbers
-(including spaced, dashed, fullwidth and invisible-character-split forms), Twilio SIDs, API keys, JWTs, simulator session
-IDs, PIN digits and the owner's name, then escapes the text so a pet name or clinic record can't add a link, image,
-heading or `@mention`.
+thresholds and their source, safety flags, a timeline in UTC with the estimated exposure time, the destination, ETA and
+the owner checklist. It is built in the browser from the brief on screen. Before anything is written it removes phone
+numbers (including spaced, dashed, fullwidth and invisible-character-split forms), Twilio SIDs (`CA…` CallSids
+included), API keys, JWTs, simulator session IDs, PIN digits, emails, caller street addresses and the owner's name, then
+escapes the text so a pet name or clinic record can't add a link, image, heading or `@mention`.
+
+**Export Audit Log (.json)** is redacted on the server: owner names (full and in parts, on every tool result, case
+revision, transcript turn and transfer), `CA…` CallSids in session metadata and setup frames, `AC…`/`SK…` and other
+SIDs, phones, emails, street addresses, PINs and keys. Clinic addresses stay. The browser checks SIDs and owner names once
+more before saving.
 
 Sources, as cited on the sheet:
 
@@ -184,15 +255,17 @@ and Twilio credentials, point your number's voice webhook at `POST {PUBLIC_BASE_
 
 | Piece | Where | Notes |
 |---|---|---|
-| Toxicology engine | `server/toxicology.py` | 12 toxins × dog/cat, `total_mg / weight_kg`, 4 tiers, symptom floors, emesis contraindications, true vs false lily split, dog xylitol, and owner checklist |
+| Toxicology engine | `server/toxicology.py` | 12 toxins × dog/cat, `count × strength → total_mg / weight_kg`, 4 tiers, red flags, emesis contraindications, true vs false lily split, dog xylitol, and owner checklist |
+| Vet transfer | `server/handoff.py`, `server/twiml.py` | press-1 state machine, whisper, `<Dial action>` outcome, honest fallback |
+| Clinic directory | `server/directory.py` | demo / verified / none, per caller; never a reservation |
 | Reference API | `server/reference.py` | Toxin catalog and what-if dose check over the same engine, with mechanisms and linked sources |
-| Audit export | `server/audit.py` | Server-side redacted `pawline.audit/v1` JSON export (`GET /api/sessions/{id}/audit`) masking PINs, phones & tokens |
+| Audit export | `server/audit.py` | Server-side redacted `pawline.audit/v1` JSON export (`GET /api/sessions/{id}/audit`) masking owner names, CallSids, PINs, phones, emails, addresses & tokens |
 | Tools | `server/tools.py` | 6 audited tools, SQLite audit rows with latency, Rev diffs, SMS, whisper script |
 | Engines | `server/llm.py` | `mock` (default, offline), `anthropic` (`claude-haiku-4-5`), `openai` (`gpt-4.1-mini`), per-turn fallback |
-| Relay + API | `server/main.py` | TwiML, `/ws/relay`, `/ws/console/{id}` + `live`, token, outbound, sessions, isolated replays |
+| Relay + API | `server/main.py` | TwiML, `/twilio/*` transfer webhooks, `/ws/relay`, `/ws/console/{id}`, `live`, phone-only `pstn`, token, outbound, sessions, isolated replays |
 | Security | `server/security.py` | HMAC-SHA1 signatures (HTTP + WS), 10/hr token limit, same-origin check |
-| Console | `web/src` | React 19 + TS + Vite, journey bar, case switcher, dose meter, ER bay map, chart + diff, SMS + SBAR + whisper cards, ER intake sheet, Toxin Guide, transcript |
-| Replay, SBAR, journey, tones | `web/src/lib` | `demo.ts` two guided replays, `sbar.ts` pure formatter, `sbarExport.ts` redacted Markdown, `toxGuide.ts` reference client, `journey.ts` step logic, `foley.ts` WebAudio cues |
+| Console | `web/src` | React 19 + TS + Vite, journey bar, case switcher, dose meter, ER directory, chart + diff, SMS + SBAR + transfer, Watch Live Calls, ER intake sheet, Toxin Guide, transcript |
+| Replay, SBAR, journey, tones | `web/src/lib` | `demo.ts` two guided replays, `sbar.ts` pure formatter, `sbarExport.ts` + `redact.ts` redacted exports, `transfer.ts` + `watch.ts`, `toxGuide.ts`, `journey.ts` step logic, `foley.ts` WebAudio cues |
 
 ### The 12 modeled toxins
 
@@ -211,7 +284,8 @@ and Twilio credentials, point your number's voice webhook at `POST {PUBLIC_BASE_
 | `lily_of_the_valley` (*Convallaria*) | cardiac glycosides | `CRITICAL_ER` cardiac risk | `CRITICAL_ER` cardiac risk |
 | `acetaminophen` | 325 / 500 mg tablet | ≥75 mg/kg → `CRITICAL_ER` | any dose `URGENT_ER`, ≥10 mg/kg `CRITICAL_ER` |
 
-Tremors, seizures, collapse or breathing trouble raise the tier to `CRITICAL_ER` regardless of dose.
+Tremors, seizures, collapse, unresponsiveness, breathing distress, heavy bleeding, a swollen belly, blue or pale gums
+raise the tier to `CRITICAL_ER` regardless of dose, and transfer on that turn even before a weight or amount is known.
 
 ### Demo pet records
 
@@ -225,21 +299,23 @@ Five wrong PINs lock entry for 60 s (per caller number on real calls). Unverifie
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                        # 254 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 209 Vitest tests
-.venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome: replays, ER sheets, guide, exports
+.venv/bin/pytest -q                                        # 366 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 243 Vitest tests
+.venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome: replays, transfer, live watch, exports
 ```
 
-The capture script also runs live Toxin Guide checks and downloads the SBAR Markdown and audit JSON through the real
-buttons, then reads both files back. It fails on clipping, overlap, a wrong figure, a PIN or phone number in a download,
-any console error or warning, any HTTP 4xx/5xx, or an ER sheet that prints on more than one page. It has only been run
-on macOS with Google Chrome.
+The capture script also runs live Toxin Guide checks, downloads the SBAR Markdown and audit JSON through the real
+buttons and reads both files back, watches a phone call driven with Twilio's transfer webhooks, and accepts a red-flag
+transfer with the on-screen button. It fails on clipping, overlap, a wrong figure, a handoff checked off before the vet
+accepts, a demo clinic told to a phone caller, a PIN, phone number or owner name in a download, any console error or
+warning, any HTTP 4xx/5xx, or an ER sheet that prints on more than one page. It has only been run on macOS with Google
+Chrome.
 
 ## Docs
 
 - [Architecture](docs/ARCHITECTURE.md) · [diagram](docs/architecture.svg)
 - [Deploy & Twilio setup](docs/DEPLOY_TWILIO.md)
-- [Demo script (< 3 min)](docs/DEMO_SCRIPT.md)
+- [Demo script (< 3 min): live phone, press-1 transfer](docs/DEMO_SCRIPT.md)
 - [Devpost submission](docs/DEVPOST_SUBMISSION.md)
 
 MIT licensed.

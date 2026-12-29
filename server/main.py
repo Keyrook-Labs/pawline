@@ -12,14 +12,17 @@ import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Literal
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from . import __version__, reference
+from . import directory as clinics_dir
+from . import handoff as transfer
 from .audit import build_audit
 from .config import Settings, load_settings
 from .db import Database
@@ -27,12 +30,18 @@ from .llm import AgentTurn, BaseEngine, make_engine
 from .security import SlidingWindowLimiter, same_origin, validate_twilio_signature
 from .session import SIM_PREFIX, CallSession, simulator_session_id
 from .tools import ToolRunner, build_whisper
-from .twiml import handoff_twiml, voice_twiml, whisper_twiml
+from .twiml import (
+    dial_status_twiml, fallback_text, handoff_query, handoff_twiml, voice_twiml, vet_response_twiml, vet_whisper_twiml,
+)
 
 log = logging.getLogger("pawline")
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 MAX_SESSIONS = 200
+
+
+class SimVet(BaseModel):
+    action: Literal["answer", "accept", "decline", "no-answer", "hangup"]
 
 
 class SessionRegistry:
@@ -59,6 +68,12 @@ class SessionRegistry:
     def get(self, sid: str) -> CallSession | None:
         return self._items.get(sid)
 
+    def by_handoff(self, token: str | None) -> CallSession | None:
+        if not token:
+            return None
+        return next((s for s in self._items.values()
+                     if s.handoff_token and hmac.compare_digest(s.handoff_token.encode(), token.encode())), None)
+
     def latest(self) -> CallSession | None:
         return self._items.get(self.latest_id) if self.latest_id else None
 
@@ -84,6 +99,8 @@ class ConsoleHub:
         targets = list(self.subs.get(session.session_id, set()))
         if not session.demo and self.on_live(session):
             targets += list(self.subs.get("live", set()))
+        if session.mode == "twilio" and not session.demo:  # "Watch Live Calls": phone calls only, never a simulator
+            targets += list(self.subs.get("pstn", set()))
         if not targets:
             return
         payload = json.dumps({"type": "snapshot", "session": session.snapshot(self.clock())}, default=str)
@@ -93,6 +110,7 @@ class ConsoleHub:
             except Exception:
                 self.discard(session.session_id, ws)
                 self.discard("live", ws)
+                self.discard("pstn", ws)
 
 
 def create_app(settings: Settings | None = None, clock: Callable[[], float] = time.time,
@@ -108,6 +126,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
     app = FastAPI(title="Pawline", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json",
                   lifespan=lifespan)
     engine: BaseEngine = make_engine(settings, clock)
+    clinic_directory = clinics_dir.load_directory(settings.clinic_directory)
     registry = SessionRegistry()
     hub = ConsoleHub(clock, on_live=registry.owns_live_feed)
     limiter = SlidingWindowLimiter(settings.token_rate_limit_per_hour, 3600, clock)
@@ -214,7 +233,8 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
             await hub.publish(session)
 
     def runner(session: CallSession, store: Database | None = None) -> ToolRunner:
-        return ToolRunner(session, store or db, settings, clock=clock, sms_sender=sms_sender)
+        return ToolRunner(session, store or db, settings, clock=clock, sms_sender=sms_sender,
+                          directory=clinic_directory)
 
     # ------------------------------------------------------------- TwiML
     @app.post("/twiml/voice")
@@ -234,27 +254,70 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 handoff = json.loads(raw)
             except json.JSONDecodeError:
                 handoff = None
-        case = None
-        if handoff and handoff.get("caseId"):
-            row = db.get_case(str(handoff["caseId"]))
-            case = row["data"] if row else None
+        case = stored_case(str((handoff or {}).get("caseId") or ""))
         sess = registry.get(str((handoff or {}).get("sessionId") or params.get("CallSid") or ""))
-        if sess is not None and handoff:
-            sess.add_system("Twilio requested /twiml/handoff; dialing on-call ER DVM with whisper")
+        token = None
+        if sess is not None and handoff and sess.handoff:
+            token = sess.handoff_token
+            if settings.er_vet_number:
+                sess.add_system("Twilio requested /twiml/handoff; dialing the on-call ER vet with a private whisper")
+            else:  # nothing will ring: the owner hears the fallback, so the console must not keep "Bridging"
+                transfer.dial_finished(sess, "failed", "false", clock())
             await hub.publish(sess)
-        return xml(handoff_twiml(settings, http, handoff, case))
+        return xml(handoff_twiml(settings, http, handoff, case, token))
 
-    @app.api_route("/twiml/whisper", methods=["GET", "POST"])
-    async def twiml_whisper(request: Request) -> Response:
-        if request.method == "POST":
-            await require_twilio(request)
-        elif settings.validate_signature:
-            raise HTTPException(status_code=405, detail="POST only when signatures are enforced")
-        case_id = request.query_params.get("case", "")
+    def stored_case(case_id: str) -> dict | None:
         row = db.get_case(case_id) if re.fullmatch(r"PAW-\d{1,8}", case_id) else None
-        case = row["data"] if row else None
-        script = build_whisper(case, (case or {}).get("language", "en-US"))
-        return xml(whisper_twiml(settings, script))
+        return row["data"] if row else None
+
+    def transfer_context(request: Request) -> tuple[CallSession | None, dict | None, int | None]:
+        """Session, case and revision for a transfer webhook. The case survives a restart; the session may not."""
+        session = registry.by_handoff(request.query_params.get("h"))
+        case = (session.case if session and session.case else
+                stored_case(request.query_params.get("case", "")))
+        rev = request.query_params.get("rev", "")
+        return session, case, int(rev) if rev.isdigit() and len(rev) < 6 else None
+
+    @app.post("/twilio/vet-whisper")
+    async def vet_whisper(request: Request) -> Response:
+        """Screening TwiML for the answering vet: the SBAR whisper, then "Press 1"."""
+        await require_twilio(request)
+        session, case, rev = transfer_context(request)
+        if session is not None and session.handoff:
+            script = session.handoff["whisper"]
+            transfer.vet_answered(session, clock())
+            await hub.publish(session)
+        else:
+            script = build_whisper(case, (case or {}).get("language", "en-US"))
+        http, _ = bases(request.headers, request.url.scheme)
+        query = handoff_query(request.query_params.get("h"), case, {"caseId": request.query_params.get("case"),
+                                                                    "revision": rev})
+        return xml(vet_whisper_twiml(settings, script, f"{http}/twilio/vet-whisper-response?{query}"))
+
+    @app.post("/twilio/vet-whisper-response")
+    async def vet_whisper_response(request: Request) -> Response:
+        params = await require_twilio(request)
+        digits = params.get("Digits", "")[:4]
+        session, _, rev = transfer_context(request)
+        if session is None:
+            return xml(vet_response_twiml(digits == "1"))  # never turn away a vet who accepted
+        accepted = transfer.vet_digits(session, digits, rev, clock())
+        await hub.publish(session)
+        return xml(vet_response_twiml(accepted))
+
+    @app.post("/twilio/dial-status")
+    async def dial_status(request: Request) -> Response:
+        """<Dial action>: thank a connected owner; otherwise say honestly that nobody picked up and where to go."""
+        params = await require_twilio(request)
+        session, case, _ = transfer_context(request)
+        status, bridged = params.get("DialCallStatus", ""), params.get("DialBridged")
+        if session is not None:
+            connected = transfer.dial_finished(session, status, bridged, clock())
+            await hub.publish(session)
+        else:
+            connected = status in ("completed", "answered") and bridged != "false"
+        language = session.language if session else (case or {}).get("language", "en-US")
+        return xml(dial_status_twiml(settings, connected, case, str(language).lower().startswith("es")))
 
     # ------------------------------------------------------------- relay
     @app.websocket("/ws/relay")
@@ -310,10 +373,13 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         sid = "SIM-DEMO-" + sid[4:]
                     if not demo and sid.startswith("SIM-DEMO-"):
                         sid = "SIM-" + sid[9:]
-                    session = registry.create(CallSession(
-                        session_id=sid, mode="sim" if sim else "twilio", caller=msg.get("from"),
-                        called=msg.get("to"), started_at=clock(), llm=engine.name, demo=demo,
-                    ), track_latest=not demo)
+                    mode, caller = "sim" if sim else "twilio", msg.get("from")
+                    session = CallSession(
+                        session_id=sid, mode=mode, caller=caller, called=msg.get("to"), started_at=clock(),
+                        llm=engine.name, demo=demo, outbound=str(msg.get("direction", "")).startswith("outbound"),
+                    )
+                    session.directory = clinics_dir.kind_for(clinic_directory, mode, str(session.person or ""), demo)
+                    registry.create(session, track_latest=not demo)
                     session.log_frame("in", msg)
                     await speak(ws, session, engine.greeting(session))
                     await hub.publish(session)
@@ -372,7 +438,11 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         await ws.accept(subprotocol=chosen)
         hub.add(session_id, ws)
         try:
-            current = registry.latest() if session_id == "live" else registry.get(session_id)
+            if session_id == "pstn":
+                latest = registry.latest()
+                current = latest if latest and latest.mode == "twilio" and transfer.is_live(latest) else None
+            else:
+                current = registry.latest() if session_id == "live" else registry.get(session_id)
             if current is not None:
                 await ws.send_text(json.dumps({"type": "snapshot", "session": current.snapshot(clock())}, default=str))
             else:
@@ -400,13 +470,19 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 "outbound": settings.rest_configured and bool(settings.twilio_from_number),
                 "erVetLine": bool(settings.er_vet_number),
             },
+            "clinicDirectory": "verified" if clinic_directory else "demo",
             "consoleKeyRequired": bool(settings.console_api_key),
             "voices": {"en-US": settings.voice_en, "es-US": settings.voice_es},
         }
 
     @app.get("/api/clinics")
     def clinics() -> dict:
-        return {"clinics": db.clinics()}
+        """The idle console's clinic list: a configured directory serving every caller, else the labelled demo one."""
+        verified = clinics_dir.covering(clinic_directory, None)
+        kind = clinics_dir.VERIFIED if verified else clinics_dir.DEMO
+        listed = ([{**{k: v for k, v in c.items() if k != "coverage"}, "map_x": None, "map_y": None, "bay_prefix": ""}
+                   for c in verified[:3]] if verified else db.clinics())
+        return {"clinics": listed, "directory": kind, "label": clinics_dir.LABELS[kind], "demoClinics": db.clinics()}
 
     # Public reference data: no session, no model, nothing stored.
     @app.get("/api/toxicology/catalog")
@@ -482,7 +558,9 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
     @app.get("/api/sessions/{session_id}/audit")
     def audit_log(session_id: str, request: Request) -> Response:
         s = readable_session(session_id, request)
-        body = json.dumps(build_audit(s, engine.name, clock()), default=str, ensure_ascii=False, indent=2)
+        export = build_audit(s, engine.name, clock(), owners=db.owner_names(),
+                             clinic_addresses=[c["address"] for c in clinic_directory])
+        body = json.dumps(export, default=str, ensure_ascii=False, indent=2)
         filename = f"pawline-audit-{(s.case or {}).get('caseId') or 'session'}.json"
         return Response(content=body, media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
@@ -495,6 +573,45 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         if s is not None and not s.demo:
             db.set_pin_state(s.pin_key, 0, 0.0)
         return {"ok": True, "removed": registry.remove(session_id)}
+
+    @app.post("/api/sessions/{session_id}/sim-vet")
+    async def sim_vet(session_id: str, body: SimVet) -> dict:
+        """Play the vet on a simulator call, through the same state machine and TwiML as a real one.
+
+        Never for a phone call: nobody at a console may mark a real vet as having accepted.
+        """
+        if not session_id.startswith(SIM_PREFIX):
+            raise HTTPException(status_code=403, detail="only simulator calls have a simulated vet")
+        s = registry.get(session_id)
+        if s is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        if s.mode != "sim" or s.handoff is None:
+            raise HTTPException(status_code=409, detail="no transfer is in progress on this simulator call")
+        if s.handoff["status"] in (*transfer.FAILED, "completed"):
+            raise HTTPException(status_code=409, detail=f"the transfer already ended: {s.handoff['status']}")
+        now, rev = clock(), s.handoff["revision"]
+        twiml, heard = "", None
+        if body.action == "answer":
+            transfer.vet_answered(s, now)
+        elif body.action == "accept":
+            transfer.vet_answered(s, now)
+            twiml = vet_response_twiml(transfer.vet_digits(s, "1", rev, now))
+        elif body.action == "hangup" and s.handoff["status"] != "vet_accepted":
+            raise HTTPException(status_code=409, detail="the vet has not accepted yet")
+        else:
+            if body.action == "decline":
+                transfer.vet_answered(s, now)
+                transfer.vet_digits(s, "2", rev, now)
+            dial = {"decline": "completed", "no-answer": "no-answer", "hangup": "completed"}[body.action]
+            bridged = "true" if body.action == "hangup" else "false"
+            connected = transfer.dial_finished(s, dial, bridged, now)
+            spanish = s.is_spanish
+            twiml = dial_status_twiml(settings, connected, s.case, spanish)
+            if not connected:
+                heard = fallback_text(s.case, spanish)
+                s.add_system(f"Owner hears: {heard}")
+        await hub.publish(s)
+        return {"ok": True, "status": s.handoff["status"], "twiml": twiml, "ownerHears": heard}
 
     static = Path(settings.static_dir)
     if static.is_dir() and (static / "index.html").exists():

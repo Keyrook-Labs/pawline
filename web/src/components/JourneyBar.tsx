@@ -15,11 +15,13 @@ export function JourneyBar({ steps, onOpenSheet }: Props) {
           const body = (
             <>
               <span className="step-n" aria-hidden>
-                {s.state === "done" ? <CheckIcon /> : s.n}
+                {s.state === "done" ? <CheckIcon /> : s.state === "failed" ? "!" : s.n}
               </span>
               <span className="step-label">{s.label}</span>
               {s.detail && <span className="step-detail num">{s.detail}</span>}
-              <span className="sr-only">, {s.state === "done" ? "complete" : s.state === "skipped" ? "not needed" : s.state}</span>
+              <span className="sr-only">
+                , {s.state === "done" ? "complete" : s.state === "skipped" ? "not needed" : s.state === "failed" ? "not connected" : s.state}
+              </span>
             </>
           );
           return (

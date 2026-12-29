@@ -6,6 +6,8 @@
  */
 import { formatDiffValue } from "./diff";
 import { sentenceCase, TIER_LABEL } from "./meter";
+import { DEMO_CLINIC_ADDRESSES, OWNER_WITHHELD, redact } from "./redact";
+import { transferPhase } from "./transfer";
 import type { Assessment, CaseData, Checklist, Clinic, Handoff, Pet, Revision, Tier } from "./types";
 
 export type SbarKey = "S" | "B" | "A" | "R";
@@ -36,8 +38,10 @@ export interface SbarBrief {
   arrival: Arrival;
   /** The rest feeds the Markdown export. */
   caseId: string;
-  /** Owner on the clinic record. The export withholds the name. */
+  /** Owner on the clinic record. Never written into the brief: kept only so exports can mask stray mentions. */
   owner: string | null;
+  /** Clinic addresses, which redaction keeps: they are the destination. */
+  publicAddresses: string[];
   /** Estimated exposure time (epoch seconds): the caller's "minutes ago" counted back from the latest revision. */
   exposureAt: number | null;
 }
@@ -101,6 +105,7 @@ export interface SbarInput {
 export const URBAN_MPH = 25;
 export const NO_EMESIS_FLAG = "Never induce emesis without DVM sign-off.";
 export const SBAR_FOOTER = "Educational triage aid. Not a diagnosis; a licensed veterinarian makes the clinical decision.";
+export const DEMO_DIRECTORY = "DEMO directory";
 
 /**
  * Where each compound's thresholds stand against the Merck Veterinary Manual. The chocolate bands match it;
@@ -115,12 +120,22 @@ export const THRESHOLD_SOURCE: Record<string, string> = {
 const DEFAULT_SOURCE = "Source: published veterinary toxicology reference values.";
 
 /** What happens next when there is no warm transfer. */
-const FOLLOW_UP: Record<Tier, string> = {
-  CRITICAL_ER: "Owner en route; bay held for intake",
-  URGENT_ER: "Owner en route; bay held for intake",
-  VET_CALLBACK: "On-call vet to call the owner back within 30 minutes",
-  SAFE_MONITOR: "Monitor at home; vet callback if signs appear",
-};
+function followUp(tier: Tier, directory: string): string {
+  if (tier === "VET_CALLBACK") return "On-call vet to call the owner back within 30 minutes";
+  if (tier === "SAFE_MONITOR") return "Monitor at home; vet callback if signs appear";
+  if (directory === "none") return "Owner directed to the nearest 24-hour ER and ASPCA Poison Control";
+  if (directory === "verified") return "Owner en route; call ahead, no bay is reserved";
+  return "Owner en route; demo bay is simulated, nothing is reserved";
+}
+
+/** Where the pet is going, saying plainly when the clinic is a demo or nothing is reserved. */
+export function destinationText(c: CaseData): string {
+  const directory = c.erDirectory ?? "demo";
+  if (directory === "none") return `Nearest 24-hour emergency vet (${c.erBayPriority}) · no clinic reserved`;
+  const clinic = `${c.erClinicName}, ${c.erClinicAddress}`;
+  if (directory === "verified") return `${clinic} (${c.erBayPriority}) · no bay reserved, call ahead`;
+  return `${DEMO_DIRECTORY} · ${clinic} · simulated bay ${c.erBayCode} (${c.erBayPriority})`;
+}
 
 export function etaMinutes(distanceMi: number, mph = URBAN_MPH): number {
   if (!Number.isFinite(distanceMi) || distanceMi <= 0) return 1;
@@ -274,21 +289,29 @@ export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, 
         `Window: first contact ${when}; a delay of 18 h or more usually means irreversible kidney failure`,
       ]
     : [];
-  const dist = clinic?.distance_mi ?? null;
-  const destination = `${c.erClinicName}, ${c.erClinicAddress} · bay ${c.erBayCode} (${c.erBayPriority})`;
+  const directory = c.erDirectory ?? "demo";
+  const dist = directory === "none" ? null : (clinic?.distance_mi ?? null);
+  const wait = directory === "none" ? null : (clinic?.wait_min ?? null);
+  const destination = destinationText(c);
   const route = [destination];
   let drive: string | null = null;
   if (dist !== null) {
     drive = `${dist.toFixed(1)} mi at ${URBAN_MPH} mph est.`;
-    route.push(`ETA ~${etaMinutes(dist)} min drive (${drive})${clinic ? ` · intake wait ~${clinic.wait_min} min` : ""}`);
+    route.push(`ETA ~${etaMinutes(dist)} min drive (${drive})${wait !== null ? ` · intake wait ~${wait} min` : ""}`);
   }
   let transfer: string;
   if (handoff) {
     // A configured line arrives masked ("•••• 0199"); otherwise the server says it is simulated.
     const dvm = handoff.vetLine.startsWith("•") ? `on-call DVM (${handoff.vetLine})` : handoff.vetLine;
-    transfer = `Warm transfer to ${dvm}; whisper briefing plays before the owner is bridged`;
+    const phase = transferPhase(handoff.status);
+    transfer =
+      phase === "connected"
+        ? `Warm transfer: ${dvm} pressed 1 and accepted${handoff.status === "completed" ? "; spoke with the owner" : ""}`
+        : phase === "failed"
+          ? `Warm transfer to ${dvm} not connected; owner directed to the nearest 24-hour ER`
+          : `Warm transfer to ${dvm}; whisper briefing plays before the owner is bridged`;
   } else {
-    transfer = FOLLOW_UP[c.tier];
+    transfer = followUp(c.tier, directory);
   }
   route.push(transfer);
   const goingIn = c.tier === "CRITICAL_ER" || c.tier === "URGENT_ER";
@@ -312,7 +335,7 @@ export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, 
         key: "B",
         label: "Background",
         lines: [
-          `${c.owner ? `Owner ${c.owner}` : "Owner not on file"} · ${c.verified ? "verified clinic record (PIN)" : "unverified caller"}` +
+          `${c.owner ? OWNER_WITHHELD : "Owner not on file"} · ${c.verified ? "verified clinic record (PIN)" : "unverified caller"}` +
             `${age ? ` · ${age}` : ""}`,
           c.verified
             ? `Allergies: ${c.allergies ?? "none on file"} · chronic: ${c.chronic ?? "none on file"}`
@@ -346,24 +369,28 @@ export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, 
     checklist: a.checklist ?? { do: [], dont: a.doNot },
     arrival: {
       eta: dist === null ? "ETA unknown" : goingIn ? `ETA ~${etaMinutes(dist)} min` : `~${etaMinutes(dist)} min away`,
-      detail: [drive, clinic ? `intake wait ~${clinic.wait_min} min` : null].filter(Boolean).join(" · "),
+      detail: [directory === "demo" && drive ? "Demo" : null, drive, wait !== null ? `intake wait ~${wait} min` : null]
+        .filter(Boolean)
+        .join(" · "),
       destination,
       transfer,
     },
     caseId: c.caseId,
     owner: c.owner,
+    publicAddresses: [...DEMO_CLINIC_ADDRESSES, c.erClinicAddress].filter(Boolean),
     exposureAt,
   };
 }
 
 /** Plain-text brief for the clipboard (pastes cleanly into an EMR note or a text message). */
 export function formatSbarText(b: SbarBrief): string {
+  const safe = (l: string) => redact(l, b.owner, b.publicAddresses);
   const out = [`Pawline ${b.title} (SBAR) · ${b.caseLine}`, "", "Safety flags"];
-  for (const f of b.flags) out.push(`  ! ${f}`);
+  for (const f of b.flags) out.push(`  ! ${safe(f)}`);
   out.push("");
   for (const s of b.sections) {
     out.push(`${s.key} · ${s.label}`);
-    for (const l of [...s.lines, ...(s.notes ?? [])]) out.push(`  ${l}`);
+    for (const l of [...s.lines, ...(s.notes ?? [])]) out.push(`  ${safe(l)}`);
   }
   out.push("", b.footer);
   return out.join("\n");

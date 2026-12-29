@@ -56,17 +56,21 @@ export interface Checklist {
   dont: string[];
 }
 
+/** "demo": seeded, invented clinics (simulator only). "verified": configured. "none": no clinic may be named. */
+export type DirectoryKind = "demo" | "verified" | "none";
+
 export interface Clinic {
   id: string;
   name: string;
   address: string;
   phone: string;
-  distance_mi: number;
-  wait_min: number;
+  /** Unknown for a configured clinic unless the operator gave it: never invented. */
+  distance_mi: number | null;
+  wait_min: number | null;
   oxygen: boolean;
   dialysis: boolean;
-  map_x: number;
-  map_y: number;
+  map_x: number | null;
+  map_y: number | null;
   bay_prefix: string;
   recommended?: boolean;
   capable?: boolean;
@@ -96,8 +100,11 @@ export interface CaseData {
   minutesReported?: number | null;
   symptoms: string;
   erClinicId: string;
+  erDirectory?: DirectoryKind;
   erClinicName: string;
   erClinicAddress: string;
+  erClinicPhone?: string;
+  /** Only the demo directory has (simulated) bays; empty otherwise. */
   erBayCode: string;
   erBayPriority: string;
   status: string;
@@ -137,7 +144,23 @@ export interface Handoff {
   whisper: string;
   handoffData: Record<string, unknown>;
   connectAction: string;
+  /** bridging → whispering → vet_accepted → completed, or vet_declined / no_answer / busy / failed / canceled. */
   status: string;
+  at: number;
+  events?: { status: string; at: number }[];
+  acceptedAt?: number | null;
+  acceptedRevision?: number | null;
+  revisionMatched?: boolean | null;
+}
+
+/** A life-threatening sign transferred before any dose could be computed. */
+export interface RedFlag {
+  signs: string[];
+  species: string | null;
+  weightKg: number | null;
+  toxin: string | null;
+  toxinName: string | null;
+  petName: string | null;
   at: number;
 }
 
@@ -214,6 +237,8 @@ export interface Snapshot {
   revisions: Revision[];
   sms: SmsCard[];
   handoff: Handoff | null;
+  redFlag?: RedFlag | null;
+  directory?: DirectoryKind;
   transcript: TranscriptEntry[];
   tools: ToolEntry[];
   frames: Frame[];

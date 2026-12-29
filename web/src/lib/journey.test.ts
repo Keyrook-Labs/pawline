@@ -41,12 +41,12 @@ describe("4-step clinical triage journey", () => {
     expect(both[0].detail).toBe("Dog · 18.1 kg");
   });
 
-  it("Biscuit: Rev 1 waits for a re-check, Rev 2 completes all four", () => {
+  it("Biscuit: Rev 1 waits for a re-check; Rev 2 leaves the handoff open while the vet is ringing", () => {
     const rev1 = journeySteps(input(CASES.biscuit.rev1));
     expect(states(rev1)).toEqual(["done", "done", "current", "upcoming"]);
     expect(details(rev1)).toEqual(["Dog · 18 kg", "57 mg/kg", "Listening", "Sheet ready"]);
     const rev2 = journeySteps(input(CASES.biscuit.rev2));
-    expect(states(rev2)).toEqual(["done", "done", "done", "done"]);
+    expect(states(rev2)).toEqual(["done", "done", "done", "current"]);
     expect(details(rev2)).toEqual(["Dog · 18 kg", "86.7 mg/kg", "Rev 2", "Bridging"]);
   });
 
@@ -55,21 +55,22 @@ describe("4-step clinical triage journey", () => {
     expect(states(rev1)).toEqual(["done", "done", "current", "upcoming"]);
     expect(details(rev1)).toEqual(["Cat · 4.2 kg", "Any exposure", "Listening", "Vet next"]);
     const rev2 = journeySteps(input(CASES.mochi.rev2));
-    expect(states(rev2)).toEqual(["done", "done", "done", "done"]);
+    expect(states(rev2)).toEqual(["done", "done", "done", "current"]);
     expect(details(rev2)).toEqual(["Cat · 4.2 kg", "Any exposure", "Rev 2", "Bridging"]);
   });
 
   it("only ever moves forward through each replay", () => {
     for (const name of ["biscuit", "mochi"] as const) {
       const { rev1, rev2 } = CASES[name];
-      const counts = [EMPTY, { ...EMPTY, pet: rev1.pet }, input(rev1), input(rev2)].map((i) => done(journeySteps(i)));
-      expect(counts, name).toEqual([0, 1, 2, 4]);
+      const accepted = { ...input(rev2), handoff: { ...rev2.handoff!, status: "vet_accepted" } };
+      const counts = [EMPTY, { ...EMPTY, pet: rev1.pet }, input(rev1), input(rev2), accepted].map((i) => done(journeySteps(i)));
+      expect(counts, name).toEqual([0, 1, 2, 3, 4]);
     }
   });
 
   it("marks steps that won't happen as not needed", () => {
     // Transferred at Rev 1 (e.g. vase water in the first report): there was no re-check.
-    const direct = journeySteps({ ...input(CASES.mochi.rev1), handoff: {} as Handoff });
+    const direct = journeySteps({ ...input(CASES.mochi.rev1), handoff: { status: "vet_accepted" } as Handoff });
     expect(states(direct)).toEqual(["done", "done", "skipped", "done"]);
     expect(direct[2].detail).toBe("");
     // Home care: no ER sheet step.
@@ -92,6 +93,48 @@ describe("4-step clinical triage journey", () => {
     const steps = journeySteps({ pet: null, assessment: a, caseData: c, handoff: null });
     expect(states(steps).slice(0, 2)).toEqual(["done", "done"]);
     expect(steps[0].detail).toBe("Cat");
+  });
+});
+
+describe("handoff is checked off only once the vet accepts", () => {
+  const rev2 = input(CASES.biscuit.rev2);
+  const at = (status: string) => journeySteps({ ...rev2, handoff: { ...rev2.handoff!, status } })[3];
+
+  it.each(["bridging", "whispering"])("%s stays unchecked", (status) => {
+    expect([at(status).state, at(status).detail]).toEqual(["current", "Bridging"]);
+  });
+
+  it.each([
+    ["vet_accepted", "Vet accepted"],
+    ["connected", "Vet accepted"],
+    ["completed", "Completed"],
+  ])("%s checks it off", (status, detail) => {
+    expect([at(status).state, at(status).detail]).toEqual(["done", detail]);
+  });
+
+  it.each(["vet_declined", "no_answer", "busy", "failed", "canceled"])("%s is never checked off", (status) => {
+    expect([at(status).state, at(status).detail]).toEqual(["failed", "Not connected"]);
+  });
+
+  it("renders the bar without a check mark while bridging", () => {
+    const bar = (status: string) =>
+      renderToStaticMarkup(createElement(JourneyBar, { steps: journeySteps({ ...rev2, handoff: { ...rev2.handoff!, status } }) }));
+    const handoffStep = (out: string) => out.slice(out.indexOf('data-step="handoff"'));
+    expect(handoffStep(bar("bridging"))).not.toContain("<svg");
+    expect(handoffStep(bar("bridging"))).toContain(", current");
+    expect(handoffStep(bar("vet_accepted"))).toContain("<svg");
+    expect(handoffStep(bar("vet_accepted"))).toContain(", complete");
+    expect(handoffStep(bar("no_answer"))).toContain(", not connected");
+  });
+
+  it("a red flag with no dose skips evaluation and waits on the vet", () => {
+    const steps = journeySteps({
+      ...EMPTY,
+      redFlag: { signs: ["seizure"], species: "dog", weightKg: null, toxin: null, toxinName: null, petName: null, at: 0 },
+      handoff: { status: "bridging" } as Handoff,
+    });
+    expect(states(steps)).toEqual(["done", "skipped", "skipped", "current"]);
+    expect(details(steps)).toEqual(["Dog", "Red flag", "", "Bridging"]);
   });
 });
 

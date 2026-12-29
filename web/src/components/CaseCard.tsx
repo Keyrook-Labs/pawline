@@ -7,6 +7,8 @@ interface Props {
   pet: Pet | null;
   assessment: Assessment | null;
   revisions: Revision[];
+  /** A red flag went to the vet before any dose, so no case exists. */
+  redFlag?: boolean;
 }
 
 export const MAX_DIFF_ROWS = 3;
@@ -14,7 +16,14 @@ export const MAX_DIFF_ROWS = 3;
 const LILY_LABELS: Record<string, string> = { amount: "Exposure", minutesReported: "First contact" };
 
 /** Short enough to share the header with the case ID and the tier pill. */
-const STATUS_TEXT: Record<string, string> = { HANDOFF: "handed off", HANDOFF_PENDING: "bay held" };
+const STATUS_TEXT: Record<string, string> = {
+  HANDOFF: "vet bridging",
+  HANDOFF_PENDING: "vet next",
+  HOLDING_BAY: "demo bay",
+  VET_ACCEPTED: "vet accepted",
+  TRANSFERRED: "transferred",
+  TRANSFER_FAILED: "vet not connected",
+};
 
 /** "Triage level" → "triage level", while "ER bay" keeps its acronym. */
 const midSentence = (label: string) => (/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1));
@@ -38,7 +47,7 @@ export function caseSummary(c: CaseData | null, pet: Pet | null): { story: strin
   return null;
 }
 
-export function CaseCard({ caseData: c, pet, assessment: a, revisions }: Props) {
+export function CaseCard({ caseData: c, pet, assessment: a, revisions, redFlag = false }: Props) {
   const diff = latestDiff(revisions);
   // A lily is touched, licked or groomed off the fur, so its rows aren't about "amount eaten".
   const lily = c?.toxin === "lilies";
@@ -55,7 +64,7 @@ export function CaseCard({ caseData: c, pet, assessment: a, revisions }: Props) 
         <div className="case-title">
           <h2>{c ? `Case ${c.caseId}` : "Triage case"}</h2>
           <span className="case-sub">
-            {c ? `Rev ${c.revision} · ${STATUS_TEXT[c.status] ?? c.status.toLowerCase().replace(/_/g, " ")}` : "Opens once the dose is known"}
+            {c ? `Rev ${c.revision} · ${STATUS_TEXT[c.status] ?? c.status.toLowerCase().replace(/_/g, " ")}` : redFlag ? "Red flag first" : "Opens once the dose is known"}
           </span>
         </div>
         {c && <span className={`soft-pill tone-${TIER_TONE[c.tier]}`}>{TIER_LABEL[c.tier]}</span>}
@@ -67,7 +76,11 @@ export function CaseCard({ caseData: c, pet, assessment: a, revisions }: Props) 
           {summary.owner && <span className="case-owner"> {summary.owner}</span>}
         </p>
       ) : (
-        <p className="empty">Verify a clinic PIN or describe the pet. Pawline opens the case and holds an ER intake bay.</p>
+        <p className="empty">
+          {redFlag
+            ? "A life-threatening sign went to the vet before any dose, so no case was opened. The vet briefing has what is known."
+            : "Verify a clinic PIN or describe the pet. Pawline computes the dose and opens the case."}
+        </p>
       )}
 
       <div className="changes">
