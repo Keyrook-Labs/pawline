@@ -480,7 +480,9 @@ class ToolRunner:
     def send_sms_care_card(self, args: dict) -> dict:
         s = self.session
         body = self.care_card_body()
-        to = args.get("to") or (s.caller if s.mode == "twilio" else None)
+        # Only a phone call sends real texts. A browser-simulator caller is anonymous, and a model could be talked
+        # into passing any number as `to`, so that line only ever gets the preview.
+        to = (args.get("to") or s.caller) if s.mode == "twilio" else None
         status, sid = "preview", None
         if to and self.settings.sms_configured:
             try:

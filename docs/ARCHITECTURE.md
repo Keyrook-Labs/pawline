@@ -40,6 +40,37 @@ forced to `SIM-DEMO-…`, its tools write to a throwaway `:memory:` database, an
 console feed. `demo=` without `sim=1` is ignored, and `ALLOW_SIMULATOR=false` turns the replays off along with the
 simulator.
 
+## Toxicology reference API
+
+`server/reference.py` serves the engine to people. `GET /api/toxicology/catalog` lists the 12 toxins with their units,
+per-species bands and urgency, mechanism, warnings and linked Merck / FDA sources. `POST /api/toxicology/check` calls the
+same `toxicology.assess` a live call does, so its mg/kg, band and tier are the agent's. Both are public and stateless: no
+session, no database write, no model. The check is dose-only; signs are not an input, and the response says so.
+
+The schema is strict because this is dose arithmetic. Numbers must be JSON numbers within range, unknown fields are
+refused, and a unit the toxin does not have is a 422 (the engine's fallback to a default unit exists for model tool
+calls and does not apply here). Validation errors never echo the input, and a body that is not JSON is a 400.
+
+The console's **Toxin Guide** drawer (`ToxinGuide.tsx`, `lib/toxGuide.ts`) is a client of these two endpoints and does
+no dose math of its own.
+
+## SBAR Markdown export
+
+`lib/sbarExport.ts` formats the `SbarBrief` behind the intake sheet, so the figures match the sheet. Each value is
+NFKC-normalised and stripped of invisible characters, then redacted (phone numbers, Twilio SIDs, API keys, JWTs,
+simulator session IDs, PIN digits, the owner's name), then escaped for Markdown. The order matters: redacting before
+normalising would let a zero-width character split a phone number past the patterns. Nothing is uploaded.
+
+## Browser simulator isolation
+
+`?sim=1` carries no signature, so the server treats it as anonymous:
+
+- `setup` may name only a `SIM-…` session, or none, in which case the server generates a 128-bit one. Anything else
+  closes the socket with `1008` before a session exists.
+- Once a phone call has registered, browser sessions neither take nor publish to the operator's `live` feed.
+- When the in-memory registry is full (200 sessions), browser sessions are evicted before phone calls.
+- `send_sms_care_card` sends a real text only on a phone call.
+
 ## Feline true lilies
 
 A lily is dose-independent, so `calculate_toxin_risk` returns `doseMgKg: null`, needs no weight and records the exposure
@@ -73,6 +104,9 @@ back to it for a turn if the API errors.
 |---|---|
 | `/twiml/*` | HMAC-SHA1 `X-Twilio-Signature`; whisper takes only a validated `PAW-\d+` case ID |
 | `/ws/relay` | Signature on the WS handshake for real calls; `?sim=1` allowed only if `ALLOW_SIMULATOR=true` |
+| `/ws/relay?sim=1` | `SIM-…` session IDs only (`1008` otherwise), no real SMS, never displaces a phone call |
+| `/api/toxicology/*` | Public reference data: read-only, strict request schema, input never echoed in errors |
+| `/api/sessions/{id}/audit` | Server-side redaction of PINs, phone numbers (any common format) and account tokens |
 | `/ws/console/live`, non-sim sessions | `CONSOLE_API_KEY` via `X-Console-Api-Key` or the `auth.<key>` subprotocol (server selects `pawline.console`, never echoes the key) |
 | `SIM-…` sessions | 128-bit random IDs act as capabilities for the browser that created them |
 | `/api/twilio/token` | Same-origin `Origin`/`Referer` check, 10 tokens/hour/IP, 15-minute TTL, outgoing-only grant |

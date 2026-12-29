@@ -3,11 +3,25 @@
 from __future__ import annotations
 
 import re
+import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
 MAX_FRAMES = 120
+SIM_PREFIX = "SIM-"
+
+
+def simulator_session_id(requested: object) -> str | None:
+    """The session ID for a browser-simulator ``setup`` frame, or None if the client may not use it.
+
+    Simulator clients are anonymous, so they may only name ``SIM-`` sessions; no ID gets a fresh random one.
+    Anything else (above all a Twilio ``CA…`` CallSid) is refused, so a browser can never address a phone call.
+    """
+    if requested is None or requested == "":
+        return SIM_PREFIX + secrets.token_hex(16)
+    sid = str(requested)
+    return sid[:64] if sid.startswith(SIM_PREFIX) else None
 
 
 def spoken_prefix_index(full: str, until: str) -> int:

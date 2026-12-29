@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from twilio.request_validator import RequestValidator
 
+from server import reference
 from server import toxicology as tx
 from server.config import Settings
 from server.db import Database
@@ -20,7 +21,7 @@ from server.llm import (
     AnthropicEngine, MockTriageEngine, OpenAIEngine, amount_phrase, detect_language_switch, make_engine,
     parse_utterance,
 )
-from server.main import create_app
+from server.main import SessionRegistry, create_app
 from server.security import (
     SlidingWindowLimiter, compute_twilio_signature, same_origin, validate_twilio_signature,
 )
@@ -1559,3 +1560,270 @@ def test_audit_export_endpoint_redacts_pins_phones_and_secrets(client):
     assert "2409" not in cleaned["note"]
     assert "aaaa" not in cleaned["note"]
     assert "sk-secretkey" not in cleaned["note"]
+
+
+# =============================================================== v2.4 toxicology reference API
+
+def tox_check(client, **body):
+    return client.post("/api/toxicology/check", json=body)
+
+
+def test_catalog_lists_all_twelve_toxins_with_bands_mechanisms_and_linked_sources(client):
+    r = client.get("/api/toxicology/catalog")
+    data = r.json()
+    assert r.status_code == 200 and data["count"] == 12 and "veterinarian" in data["disclaimer"]
+    assert [t["key"] for t in data["toxins"]] == list(tx.TOXINS)
+    for t in data["toxins"]:
+        assert t["mechanism"] and t["warnings"] and t["defaultUnit"] in [u["unit"] for u in t["units"]]
+        for species in ("dog", "cat"):
+            entry = t["species"][species]
+            assert entry["bands"][0]["start"] == 0
+            assert all(b["urgency"] in ("GREEN", "AMBER", "RED") for b in entry["bands"])
+            assert entry["citations"] and all(c["url"].startswith("https://") for c in entry["citations"])
+            assert any(c["text"].startswith(("Merck Veterinary Manual", "U.S. FDA")) for c in entry["citations"])
+    by_key = {t["key"]: t for t in data["toxins"]}
+    assert by_key["xylitol"]["species"]["dog"]["erFromMgKg"] == 100
+    assert by_key["xylitol"]["species"]["cat"]["doseIndependent"] is True
+    assert by_key["ibuprofen"]["species"]["cat"]["erFromMgKg"] == 25
+    assert by_key["lilies"]["species"]["cat"]["bands"][0]["urgency"] == "RED"
+    assert by_key["lilies"]["species"]["dog"]["bands"][0]["urgency"] == "GREEN"
+    assert {u["mgPerUnit"] for u in by_key["peace_lily"]["units"]} == {None}
+
+
+def test_catalog_threshold_notes_match_the_sbar_wording():
+    src = (DEMO_TS.parent / "sbar.ts").read_text(encoding="utf-8")
+    block = src.split("export const THRESHOLD_SOURCE", 1)[1].split("};", 1)[0]
+    assert dict(re.findall(r'^\s*(\w+): "(.*)",$', block, re.MULTILINE)) == reference.THRESHOLD_NOTES
+
+
+def test_check_dog_dark_chocolate_math_matches_the_live_call(client):
+    r = tox_check(client, species="dog", weight_kg=18, toxin="dark_chocolate", amount=3, unit="bar",
+                  minutes_since_ingestion=15)
+    body = r.json()
+    assert r.status_code == 200
+    assert (body["doseMgKg"], body["totalMg"], body["urgency"], body["tier"]) == (57.0, 1026, "AMBER", "URGENT_ER")
+    assert body["formula"] == "3 bars × 342 mg = 1026 mg ÷ 18.00 kg"
+    assert body["emesis"]["homeInduction"] is False and body["emesis"]["windowRemainingMin"] == 105
+    assert "adenosine" in body["mechanism"] and "Chocolate Toxicosis" in body["citations"][0]["text"]
+    assert "theobromine only" in body["warnings"][0] and "signs are not considered" in body["scope"]
+    squares = tox_check(client, species="dog", weight_kg=18, toxin="baking_chocolate", amount=4, unit="square").json()
+    assert squares["doseMgKg"] == 86.7 and squares["urgency"] == "RED"
+
+
+@pytest.mark.parametrize("grams,dose,urgency,band", [
+    (0.999, 99.9, "AMBER", "SUB-THRESHOLD"),
+    (1, 100.0, "RED", "HYPOGLYCEMIA"),
+    (4.99, 499.0, "RED", "HYPOGLYCEMIA"),
+    (5, 500.0, "RED", "HEPATIC NECROSIS"),
+])
+def test_check_dog_xylitol_100_and_500_mg_per_kg_tiers(client, grams, dose, urgency, band):
+    body = tox_check(client, species="dog", toxin="xylitol", weight_kg=10, amount=grams, unit="g").json()
+    assert (body["doseMgKg"], body["urgency"], body["band"]) == (dose, urgency, band)
+    assert any("500 mg/kg or more" in step for step in body["erProtocol"]) is (band == "HEPATIC NECROSIS")
+
+
+@pytest.mark.parametrize("toxin,urgency,tier", [
+    ("lilies", "RED", "CRITICAL_ER"),
+    ("peace_lily", "AMBER", "VET_CALLBACK"),
+    ("peruvian_lily", "GREEN", "SAFE_MONITOR"),
+])
+def test_check_separates_cat_easter_lily_peace_lily_and_peruvian_lily(client, toxin, urgency, tier):
+    body = tox_check(client, species="cat", toxin=toxin).json()
+    assert (body["urgency"], body["tier"]) == (urgency, tier)
+    assert body["doseMgKg"] is None and body["totalMg"] is None and body["emesis"]["homeInduction"] is False
+    assert any("FDA" in c["text"] for c in body["citations"])
+
+
+def test_check_agrees_with_the_engine_for_every_toxin_and_species(client):
+    for key in tx.TOXINS:
+        for species in ("dog", "cat"):
+            body = tox_check(client, species=species, toxin=key, weight_kg=8, amount=2).json()
+            expected = tx.assess(key, species, 8, 2)
+            for field in ("tier", "doseMgKg", "totalMg", "formula", "band", "erProtocol", "emesis"):
+                assert body[field] == expected[field], (key, species, field)
+
+
+@pytest.mark.parametrize("override,field", [
+    ({"species": "ferret"}, "species"),
+    ({"species": None}, "species"),
+    ({"toxin": "antifreeze"}, "toxin"),
+    ({"weight_kg": None}, "weight_kg"),
+    ({"weight_kg": 0}, "weight_kg"),
+    ({"weight_kg": 121}, "weight_kg"),
+    ({"weight_kg": "5"}, "weight_kg"),
+    ({"weight_kg": True}, "weight_kg"),
+    ({"amount": None}, "amount"),
+    ({"amount": -1}, "amount"),
+    ({"amount": 2_000_000}, "amount"),
+    ({"unit": "bar"}, "unit"),  # the engine would silently swap in the default unit
+    ({"minutes_since_ingestion": -5}, "minutes_since_ingestion"),
+    ({"symptoms": ["tremors"]}, "symptoms"),  # not considered here, so never silently ignored
+])
+def test_check_rejects_bad_input_with_422(client, override, field):
+    r = tox_check(client, **{"species": "dog", "toxin": "ibuprofen", "weight_kg": 5, "amount": 1} | override)
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"] == ["body", field]
+
+
+@pytest.mark.parametrize("raw,status", [
+    ('{"species":"dog","toxin":"ibuprofen","weight_kg":NaN,"amount":1}', 422),
+    ('{"species":"dog","toxin":"ibuprofen","weight_kg":5,"amount":Infinity}', 422),
+    ('{"species":"dog","toxin":"ibuprofen","weight_kg":5,"amount":1,"minutes_since_ingestion":1e400}', 422),
+    ('{"\\ud800": 1}', 422),
+    ("not json", 400),
+])
+def test_check_answers_4xx_to_unserialisable_or_malformed_bodies(client, raw, status):
+    r = client.post("/api/toxicology/check", content=raw, headers={"Content-Type": "application/json"})
+    assert r.status_code == status
+
+
+def test_reference_api_needs_no_console_key_and_opens_no_session(tmp_path, clock):
+    app = create_app(make_settings(tmp_path, console_api_key="s3cret"), clock=clock)
+    with TestClient(app) as c:
+        assert c.get("/api/toxicology/catalog").status_code == 200
+        assert c.post("/api/toxicology/check", json={"species": "cat", "toxin": "lilies"}).status_code == 200
+    assert app.state.registry.latest() is None
+
+
+def test_server_and_web_package_are_version_2_4_0(client):
+    assert client.get("/api/health").json()["version"] == "2.4.0"
+    for name in ("package.json", "package-lock.json"):
+        assert json.loads((DEMO_TS.parents[2] / name).read_text(encoding="utf-8"))["version"] == "2.4.0"
+
+
+# web/src/lib/toxGuide.test.ts renders these. Regenerate after an intentional change:
+# UPDATE_FIXTURES=1 pytest -k toxicology_fixture
+TOX_FIXTURE = DEMO_TS.parent / "toxicology.fixture.json"
+
+
+def test_web_toxicology_fixture_matches_the_api(client):
+    checks = {
+        "biscuit": {"species": "dog", "toxin": "baking_chocolate", "weight_kg": 18, "amount": 4, "unit": "square",
+                    "minutes_since_ingestion": 15},
+        "catLily": {"species": "cat", "toxin": "lilies"},
+    }
+    built = {"catalog": client.get("/api/toxicology/catalog").json(),
+             "checks": {name: tox_check(client, **body).json() for name, body in checks.items()}}
+    if os.environ.get("UPDATE_FIXTURES"):
+        TOX_FIXTURE.write_text(json.dumps(built, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert json.loads(TOX_FIXTURE.read_text(encoding="utf-8")) == built
+
+
+# =============================================================== v2.4 browser simulator isolation
+
+PHONE_SID = "CA" + "0123456789abcdef" * 2
+
+
+@pytest.mark.parametrize("path", ["/ws/relay?sim=1", "/ws/relay?sim=1&demo=1"])
+@pytest.mark.parametrize("ids", [
+    {"callSid": PHONE_SID},
+    {"sessionId": PHONE_SID},
+    {"callSid": "", "sessionId": "VXSIM-abc"},
+    {"callSid": "sim-lowercase"},
+    {"callSid": 12345},
+])
+def test_simulator_refuses_non_sim_ids_with_1008(tmp_path, clock, path, ids):
+    app = create_app(make_settings(tmp_path), clock=clock)
+    with TestClient(app) as c:
+        with c.websocket_connect(path) as ws:
+            ws.send_json({"type": "setup", **ids})
+            with pytest.raises(WebSocketDisconnect) as refused:
+                ws.receive_json()
+    assert refused.value.code == 1008
+    assert app.state.registry.latest() is None and not app.state.registry._items
+
+
+@pytest.mark.parametrize("path,prefix", [("/ws/relay?sim=1", "SIM-"), ("/ws/relay?sim=1&demo=2", "SIM-DEMO-")])
+def test_simulator_names_an_anonymous_setup(tmp_path, clock, path, prefix):
+    app = create_app(make_settings(tmp_path), clock=clock)
+    with TestClient(app) as c:
+        with c.websocket_connect(path) as ws:
+            ws.send_json({"type": "setup"})
+            assert "Pawline" in text_of(collect(ws))
+    (sid,) = app.state.registry._items
+    assert sid.startswith(prefix) and len(sid) == len(prefix) + 32
+
+
+def test_a_browser_setup_cannot_take_over_a_live_phone_call(tmp_path, clock):
+    app = create_app(make_settings(tmp_path), clock=clock)
+    registry = app.state.registry
+    with TestClient(app) as c:
+        with c.websocket_connect("/ws/relay") as phone:
+            phone.send_json(setup_frame(PHONE_SID))
+            collect(phone)
+            call = registry.get(PHONE_SID)
+            with c.websocket_connect("/ws/relay?sim=1") as browser:
+                browser.send_json(setup_frame("SIM-first"))
+                collect(browser)
+                browser.send_json(setup_frame(PHONE_SID))  # a second setup that names the phone call
+                with pytest.raises(WebSocketDisconnect) as refused:
+                    browser.receive_json()
+            assert refused.value.code == 1008
+            assert registry.get(PHONE_SID) is call and call.mode == "twilio" and call.status == "active"
+
+
+def test_browser_calls_leave_the_live_operator_feed_to_phone_calls(tmp_path, clock):
+    with TestClient(create_app(make_settings(tmp_path), clock=clock)) as c:
+        with c.websocket_connect("/ws/relay") as phone:
+            phone.send_json(setup_frame("CA-phone"))
+            collect(phone)
+            with c.websocket_connect("/ws/console/live") as operator:
+                assert operator.receive_json()["session"]["sessionId"] == "CA-phone"
+                with c.websocket_connect("/ws/relay?sim=1") as browser:
+                    browser.send_json(setup_frame("SIM-visitor"))
+                    collect(browser)
+                    say(browser, "My dog ate a bar of milk chocolate")
+                say(phone, "My cat chewed a peace lily leaf")
+                assert operator.receive_json()["session"]["sessionId"] == "CA-phone"
+            assert c.get("/api/sessions/live").json()["sessionId"] == "CA-phone"
+            assert c.get("/api/sessions/SIM-visitor").status_code == 200  # the visitor keeps its own feed
+
+
+def test_a_flood_of_browser_calls_cannot_evict_a_phone_call(monkeypatch):
+    monkeypatch.setattr("server.main.MAX_SESSIONS", 3)
+    registry = SessionRegistry()
+    registry.create(CallSession(session_id="CA-phone", mode="twilio"))
+    for i in range(10):
+        registry.create(CallSession(session_id=f"SIM-{i}"))
+    assert registry.latest().session_id == "CA-phone"
+    assert [k for k in ("CA-phone", "SIM-7", "SIM-8", "SIM-9") if registry.get(k)] == ["CA-phone", "SIM-8", "SIM-9"]
+
+
+def test_only_a_phone_call_sends_a_real_text(tmp_path, clock):
+    sent = []
+    r, s = runner_for(tmp_path, clock, twilio_account_sid="AC1", twilio_auth_token="x", twilio_from_number="+12065550000")
+    r.sms_sender = lambda to, body: sent.append(to) or "SM1"
+    r.call("lookup_pet_record", {"pin": BISCUIT_PIN})
+    r.call("calculate_toxin_risk", {"toxin": "dark_chocolate", "amount": 1, "unit": "bar"})
+    r.call("create_or_update_triage_case", {})
+    card = r.call("send_sms_care_card", {"to": "+19005550100"})  # a model talked into a number on the browser line
+    assert s.mode == "sim" and card["status"] == "preview" and card["to"] is None and sent == []
+
+
+# =============================================================== v2.4 audit export: phone numbers as people write them
+
+@pytest.mark.parametrize("number", [
+    "+12065550123", "+1 206 555 0123", "+44 20 7946 0958", "206-555-0123", "(206) 555 0123", "206.555.0123",
+    "2065550123", "555-0123",
+])
+def test_audit_masks_phone_numbers_however_they_are_written(number):
+    from server.audit import redact
+    cleaned = redact({"voicePrompt": f"call me back at {number}, please"}, set())["voicePrompt"]
+    assert number not in cleaned and f"•••• {number[-4:]}, please" in cleaned
+
+
+def test_audit_leaves_clinical_text_and_ids_alone():
+    from server.audit import redact
+    for text in ("3 bars × 342 mg = 1026 mg ÷ 18.00 kg", "GI 100–125, renal 175–300 mg/kg", "PAW-4091 · 1420 Fairview",
+                 "2027-01-15T08:00:00.000+00:00", "SIM-DEMO-0123456789012345abcdef", "57.0 → 86.7 (+29.7)"):
+        assert redact({"text": text}, set())["text"] == text
+    # A number ending in the caller's PIN digits keeps neither.
+    assert redact("I'm on 206-555-2409", {"2409"}) == "I'm on •••• ••••"
+
+
+def test_audit_export_of_a_call_holds_no_phone_number(client):
+    _, snap = talk(client, "SIM-callback", "My dog ate a bar of milk chocolate, call me on 206-555-0123",
+                   pin=BISCUIT_PIN)
+    assert "206-555-0123" in snap["transcript"][-2]["text"]  # the live console still shows what was said
+    raw = client.get("/api/sessions/SIM-callback/audit").text
+    assert "206-555-0123" not in raw and not re.search(r"206 555 0\d{3}", raw)

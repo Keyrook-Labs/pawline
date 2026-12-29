@@ -63,7 +63,7 @@
     <text x="556" y="294" fill="#7B8489">every call timed + persisted (args, result, latency)</text>
     <rect x="544" y="312" width="216" height="58" rx="4" fill="#F7F5F0" stroke="#DDD8CD"/>
     <text x="556" y="332" font-weight="700">toxicology.py</text>
-    <text x="556" y="350" fill="#4A555C">8 toxins · dog/cat · mg/kg tiers</text>
+    <text x="556" y="350" fill="#4A555C">12 toxins · dog/cat · mg/kg tiers</text>
     <text x="556" y="364" fill="#4A555C">emesis contraindications</text>
     <rect x="776" y="312" width="220" height="58" rx="4" fill="#F7F5F0" stroke="#DDD8CD"/>
     <text x="788" y="332" font-weight="700">SQLite WAL</text>

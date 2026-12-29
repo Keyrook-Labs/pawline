@@ -33,12 +33,24 @@ printed from the same layout: a RED or AMBER acuity banner, species and weight, 
 contraindication with its sources, the Rev 1 → Rev 2 trail, an owner Do / Don't checklist and the incoming ETA. A 4-step
 journey bar shows where the call stands: Species & Intake → Toxin / Dose Eval → Barge-in Re-check → ER SBAR Handoff.
 
+Nobody has to take the voice agent's word for a dose. **Toxin Guide** in the console header runs a live what-if check on
+the same deterministic engine for any of the 12 toxins, with the arithmetic, `GREEN` / `AMBER` / `RED` urgency,
+mechanism, emesis contraindications and linked Merck Veterinary Manual / FDA sources. The same data is served by
+`GET /api/toxicology/catalog` and `POST /api/toxicology/check`, with no model in the loop.
+
+The handoff also leaves the console: **Export SBAR (.md)** saves the case as Markdown for an EHR note or a Slack thread,
+with phone numbers, tokens, PIN digits and the owner's name removed and record text escaped. And the public browser
+simulator is fenced off from real calls: it can only name `SIM-…` sessions (anything else is closed with `1008`), never
+takes over the operator's live feed from a phone call, and never sends a real text.
+
 ## Try it in 25 seconds
 
 - `?demo=1` · **Biscuit** (dog, 18 kg) ate three bars of 70% dark chocolate: 57.0 mg/kg, urgent. Mid-answer the owner cuts
   in (“¡Espera! Wait, it was baking chocolate”) and says he's shaking. The dose becomes 86.7 mg/kg, critical.
 - `?demo=2` · **Mochi** (cat, 4.2 kg) chewed an Easter lily petal: critical at once. The owner cuts in: she also licked
   the vase water 30 minutes ago. Decontamination, 48–72 h of IV fluids, and the vet handoff opens.
+
+Then open **Toxin Guide**: it starts on the case you just watched and shows the same figure.
 
 Or pick the case in the header and click **Demo Call ▶**. The replays drive the live `/ws/relay` socket on a fresh,
 unsaved session, so they never touch real cases.
@@ -53,11 +65,12 @@ unsaved session, so they never touch real cases.
 - **Console:** React 19 + TypeScript + Vite. A bespoke SVG threshold meter with the Rev 1 → Rev 2 jump, an ER bay map,
   triage chart with revision diff, SMS, SBAR and whisper cards, a bilingual transcript with struck-through rolled-back
   speech, a protocol inspector showing every relay frame, and quiet WebAudio line tones (never OS speech).
-- **Tests:** 169 pytest tests (dose maths, true vs false lily separation, dog xylitol/birch sugar, species guard,
-  no-home-emesis rule, server-redacted audit JSON export, TwiML, HMAC, PIN lockout, barge-in, handoff, silence fallback,
-  Spanish, both replays) and 146 Vitest tests (replay parity, SBAR and intake sheet, audit export client, journey steps,
-  tone gating, DTMF, speech slicing, meter projection, diff parsing, CSS hygiene) — **315 tests total**. The web tests
-  format a fixture that a backend test checks against the live engine.
+- **Tests:** 228 pytest tests (dose maths, true vs false lily separation, dog xylitol/birch sugar, species guard,
+  no-home-emesis rule, the toxicology reference API and its input validation, simulator isolation, server-redacted audit
+  JSON export, TwiML, HMAC, PIN lockout, barge-in, handoff, silence fallback, Spanish, both replays) and 186 Vitest tests
+  (replay parity, SBAR and intake sheet, SBAR Markdown redaction and escaping, Toxin Guide, audit export client, journey
+  steps, tone gating, DTMF, speech slicing, meter projection, diff parsing, CSS hygiene) — **414 tests total**. The web
+  tests format fixtures that backend tests check against the live engine and API.
 
 ## Challenges
 
@@ -68,6 +81,8 @@ unsaved session, so they never touch real cases.
 - Saying nothing that isn't true. A lily has no dose, so every `mg/kg` figure had to disappear from speech, SMS, whisper
   and sheet for it, and "lily of the valley" had to stop matching the true-lily rule.
 - Knowing which animal the caller means when the record on file is a dog and the cat chewed the lily.
+- Redacting a Markdown export in the right order: a zero-width character inside a phone number defeats the pattern
+  unless the text is normalised first.
 
 ## What we're proud of
 
@@ -88,4 +103,4 @@ reference values and must be reviewed by a licensed veterinarian before clinical
 
 - Demo video: *(YouTube link)*
 - Repository: https://github.com/Keyrook-Labs/pawline
-- Screenshots: `docs/screenshot-console.png`, `docs/screenshot-sbar.png`
+- Screenshots: `docs/screenshot-console.png`, `docs/screenshot-sbar.png`, `docs/screenshot-toxin-guide.png`

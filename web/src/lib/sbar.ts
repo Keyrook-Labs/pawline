@@ -34,6 +34,12 @@ export interface SbarBrief {
   trail: TrailRow[];
   checklist: Checklist;
   arrival: Arrival;
+  /** The rest feeds the Markdown export. */
+  caseId: string;
+  /** Owner on the clinic record. The export withholds the name. */
+  owner: string | null;
+  /** Estimated exposure time (epoch seconds): the caller's "minutes ago" counted back from the latest revision. */
+  exposureAt: number | null;
 }
 
 export type AcuityCode = "RED" | "AMBER" | "GREEN";
@@ -286,6 +292,9 @@ export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, 
   }
   route.push(transfer);
   const goingIn = c.tier === "CRITICAL_ER" || c.tier === "URGENT_ER";
+  const latest = revisions.at(-1);
+  const reported = latest?.data.minutesSinceIngestion;
+  const exposureAt = latest && latest.at > 1e9 && typeof reported === "number" ? latest.at - reported * 60 : null;
   const age = pet?.age ?? null;
   const sex = pet?.sex ? pet.sex.charAt(0).toUpperCase() + pet.sex.slice(1) : null;
 
@@ -341,6 +350,9 @@ export function buildSbar({ caseData: c, assessment: a, pet, revisions, clinic, 
       destination,
       transfer,
     },
+    caseId: c.caseId,
+    owner: c.owner,
+    exposureAt,
   };
 }
 

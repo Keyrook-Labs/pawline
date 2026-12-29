@@ -163,11 +163,11 @@ describe("intake sheet · document", () => {
     expect(html(createElement(PrintSheet, { brief: null }))).toBe("");
   });
 
-  it("previews in a modal dialog with copy, print and close", () => {
+  it("previews in a modal dialog with copy, print, Markdown export and close", () => {
     const out = html(createElement(SheetPreview, { brief: brief(CASES.mochi.rev2), onClose: () => undefined, onPrint: () => undefined }));
     expect(out).toContain('role="dialog"');
     expect(out).toContain('aria-modal="true"');
-    for (const label of ["Copy SBAR Brief", "Print Vet Handoff", "Close preview"]) expect(out).toContain(label);
+    for (const label of ["Copy SBAR Brief", "Print Intake Sheet", "Export SBAR (.md)", "Close preview"]) expect(out).toContain(label);
   });
 
   it("opens from the SBAR card", () => {

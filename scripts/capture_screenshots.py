@@ -6,9 +6,12 @@ protocol:
     docs/screenshot-idle.png     idle console
     docs/screenshot-console.png  ?demo=1 end state (Biscuit · dog · chocolate), Care & ER Map tab
     docs/screenshot-sbar.png     ?demo=2 end state (Mochi · cat · Easter lily), 1-page ER intake sheet preview
+    docs/screenshot-toxin-guide.png  Toxin Guide over Biscuit's case, showing the same 86.7 mg/kg
 
-It also opens every tab and both intake sheets, prints each sheet to PDF to prove it is one page, and fails on
-clipping, overlap, overflow, any console error or exception, and any HTTP 4xx/5xx.
+It also opens every tab and both intake sheets, prints each sheet to PDF to prove it is one page, runs live checks in
+the Toxin Guide, downloads the SBAR Markdown and the audit JSON through the real buttons and reads both files back.
+It fails on clipping, overlap, overflow, a wrong figure, a secret in a download, any console error or exception, and
+any HTTP 4xx/5xx.
 
     .venv/bin/python scripts/capture_screenshots.py
 
@@ -43,6 +46,28 @@ DEMO_LIMIT_S = float(os.environ.get("DEMO_LIMIT_S", "60"))
 TAB_SHOTS_DIR = os.environ.get("TAB_SHOTS_DIR")
 TAB_IDS = ("transcript", "handoff", "audit")
 CASES = {"biscuit": "1", "mochi": "2"}
+DOWNLOADS = TMP / "downloads"
+# What each replay must end on, and what must never appear in a downloaded file.
+EXPECTED = {
+    "biscuit": {"dose": "86.7", "verdict": "RED", "guide": "86.7 mg/kg", "sbar": "= 86.7 mg/kg theobromine",
+                "pin": "2409", "owner": ("Maya", "Chen")},
+    "mochi": {"dose": None, "verdict": "RED", "guide": "Any exposure", "sbar": "no safe dose of any true lily",
+              "pin": "6280", "owner": ("Carlos", "Mendez")},
+}
+# Live what-if checks in the Toxin Guide: (field values to set, verdict, headline figure).
+WHAT_IF = {
+    "biscuit": [
+        ({"toxin": "xylitol", "weight": "10", "unit": "g", "amount": "0.999"}, "AMBER", "99.9 mg/kg"),
+        ({"amount": "1"}, "RED", "100.0 mg/kg"),
+        ({"amount": "5"}, "RED", "500.0 mg/kg"),
+    ],
+    "mochi": [
+        ({"toxin": "peruvian_lily"}, "GREEN", "Any exposure"),
+        ({"toxin": "peace_lily"}, "AMBER", "Any exposure"),
+        ({"toxin": "lilies"}, "RED", "Any exposure"),
+    ],
+}
+PHONE_OR_TOKEN = re.compile(r"\+\d{8,15}|\b\d{3}[-. ]\d{3}[-. ]\d{4}\b|\b(?:AC|SK|CA)[0-9a-f]{32}\b|\bsk-[\w-]{16,}")
 # Screenshots must never reach a real provider, whatever the shell exports.
 PRIVATE_ENV = ("TWILIO_", "ANTHROPIC_", "OPENAI_", "CONSOLE_API_KEY", "PUBLIC_BASE_URL", "ER_VET_NUMBER")
 
@@ -101,6 +126,29 @@ LAYOUT_PROBE = r"""
   out.acuity = sheet?.querySelector('.ip-code')?.textContent;
   out.eta = sheet?.querySelector('.ip-eta strong')?.textContent;
   return out;
+})()
+"""
+
+GUIDE_PROBE = r"""
+(() => {
+  const g = document.querySelector('.guide');
+  if (!g) return null;
+  const box = g.getBoundingClientRect();
+  const clipped = [], outside = [];
+  for (const el of g.querySelectorAll('*')) {
+    if (el.classList.contains('sr-only')) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width && (r.right > box.right + 0.5 || r.left < box.left - 0.5)) outside.push(String(el.className || el.tagName));
+  }
+  for (const el of g.querySelectorAll('.btn, .tg-verdict, .tg-formula, .tg-table td, .tg-table th, .tg-seg button, .tg-field')) {
+    if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline')
+      clipped.push(String(el.className || el.tagName) + ': ' + el.textContent.slice(0, 80));
+  }
+  if (g.scrollWidth > g.clientWidth + 1) outside.push('drawer scrolls sideways');
+  const verdict = g.querySelector('.tg-verdict');
+  if (verdict && g.scrollTop === 0 && verdict.getBoundingClientRect().bottom > innerHeight) outside.push('verdict below fold');
+  return { verdict: verdict?.querySelector('strong')?.textContent, figure: g.querySelector('.tg-dose')?.textContent,
+           rows: g.querySelectorAll('.tg-table tbody tr').length, clipped, outside };
 })()
 """
 
@@ -217,8 +265,97 @@ async def pdf_pages(cdp: CDP, path: Path) -> int:
     return len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", pdf))
 
 
+async def click_text(cdp: CDP, scope: str, label: str, settle: float = 0.8) -> None:
+    """Click the button with this label, as the user would find it."""
+    found = f"[...document.querySelectorAll('{scope} button')].find((b) => b.textContent.trim() === {json.dumps(label)})"
+    if not await cdp.js(f"!!{found}"):
+        raise RuntimeError(f"no button '{label}' in {scope}")
+    await cdp.js(f"{found}.click()")
+    await cdp.pump(settle)
+
+
+async def set_field(cdp: CDP, name: str, value: str) -> None:
+    """Change a Toxin Guide field the way React hears it: the native value setter, then input or change."""
+    await cdp.js(
+        f"(() => {{ const el = document.querySelector('.guide [name={name}]');"
+        " const select = el instanceof HTMLSelectElement;"
+        " const proto = select ? HTMLSelectElement.prototype : HTMLInputElement.prototype;"
+        f" Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, {json.dumps(value)});"
+        " el.dispatchEvent(new Event(select ? 'change' : 'input', { bubbles: true })); })()"
+    )
+    await cdp.pump(0.05)
+
+
+async def guide_state(cdp: CDP, verdict: str, figure: str) -> dict:
+    await cdp.until(f"document.querySelector('.guide .tg-verdict strong')?.textContent === {json.dumps(verdict)} && "
+                    f"document.querySelector('.guide .tg-dose')?.textContent === {json.dumps(figure)}", 6)
+    await cdp.pump(0.2)
+    return await cdp.js(GUIDE_PROBE)
+
+
+async def screenshot(cdp: CDP, path: Path) -> None:
+    shot = await cdp.call("Page.captureScreenshot", format="png", captureBeyondViewport=False)
+    path.write_bytes(base64.b64decode(shot["data"]))
+
+
+async def download(cdp: CDP, folder: Path, pattern: str, limit_s: float = 8) -> Path:
+    end = time.monotonic() + limit_s
+    while not (done := [p for p in folder.glob(pattern) if p.stat().st_size]):
+        if time.monotonic() > end:
+            raise RuntimeError(f"no download matching {pattern} in {folder}")
+        await cdp.pump(0.2)
+    return done[0]
+
+
+async def toxin_guide(cdp: CDP, name: str) -> dict:
+    """Open the guide over the case on screen, check it agrees, then run the what-if checks."""
+    await click(cdp, '[data-tab="care"]')
+    await click_text(cdp, ".top-actions", "Toxin Guide", 0.3)
+    want = EXPECTED[name]
+    out = {"case": await guide_state(cdp, want["verdict"], want["guide"])}
+    await screenshot(cdp, TMP / f"{name}-guide.png")
+    for i, (fields, verdict, figure) in enumerate(WHAT_IF[name]):
+        for field, value in fields.items():
+            await set_field(cdp, field, value)
+        out[f"whatIf{i}"] = await guide_state(cdp, verdict, figure)
+    await screenshot(cdp, TMP / f"{name}-guide-whatif.png")
+    await press_escape(cdp)
+    if await cdp.js("!!document.querySelector('.guide')"):
+        raise RuntimeError("Escape did not close the Toxin Guide")
+    return out
+
+
+async def audit_export(cdp: CDP, name: str, folder: Path) -> dict:
+    await click(cdp, '[aria-label="Protocol Inspector"]')
+    await click_text(cdp, ".drawer", "Export Audit Log (.json)")
+    path = await download(cdp, folder, "pawline-audit-*.json")
+    await screenshot(cdp, TMP / f"{name}-inspector.png")
+    await click_text(cdp, ".drawer", "Close", 0.3)
+    raw = path.read_text(encoding="utf-8")
+    data = json.loads(raw)
+    # Server-side redaction: PINs and phone numbers are masked (the clinic record itself stays in the file).
+    bad = [f"PIN {EXPECTED[name]['pin']}"] if re.search(rf"(?<![\d.]){EXPECTED[name]['pin']}(?![\d.])", raw) else []
+    bad += [f"phone or token {m}" for m in PHONE_OR_TOKEN.findall(raw)]
+    if data["schema"] != "pawline.audit/v1" or data["app"]["version"] != "2.4.0" or data["sbar"]["acuity"] != "RED":
+        bad.append("unexpected audit content")
+    return {"file": path.name, "bytes": len(raw), "frames": data["conversationRelay"]["framesSeen"], "bad": bad}
+
+
+def check_sbar(name: str, path: Path) -> dict:
+    text = path.read_text(encoding="utf-8")
+    want = EXPECTED[name]
+    bad = [f"private value {v}" for v in (want["pin"], *want["owner"]) if re.search(rf"\b{v}\b", text)]
+    bad += [f"phone or token {m}" for m in PHONE_OR_TOKEN.findall(text)]
+    bad += [f"missing {part!r}" for part in (want["sbar"], "Never induce emesis", "Merck", "**ETA:**", "## Timeline", "UTC")
+            if part not in text]
+    return {"file": path.name, "bytes": len(text.encode()), "bad": bad}
+
+
 async def replay(cdp: CDP, app_url: str, name: str) -> dict:
-    """One guided replay: every tab, the intake sheet (two entry points) and its PDF."""
+    """One guided replay: every tab, the intake sheet (two entry points), its PDF, both exports and the guide."""
+    folder = DOWNLOADS / name  # demo case numbers repeat, so each replay downloads to its own folder
+    folder.mkdir(parents=True, exist_ok=True)
+    await cdp.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(folder))
     await cdp.call("Page.navigate", url=f"{app_url}/?demo={CASES[name]}")
     await cdp.pump(1.0)
     out: dict = {}
@@ -236,6 +373,10 @@ async def replay(cdp: CDP, app_url: str, name: str) -> dict:
     await click(cdp, ".step-open")  # journey step 4
     out["sheet"] = await capture(cdp, TMP / f"{name}-sheet.png")
     out["pdfPages"] = await pdf_pages(cdp, TMP / f"{name}-sheet.pdf")
+    await click_text(cdp, ".sheet-side", "Export SBAR (.md)")
+    sbar_file = await download(cdp, folder, "pawline-sbar-*.md")
+    out["sheetExported"] = await capture(cdp, TMP / f"{name}-sheet-exported.png")
+    out["sbarExport"] = check_sbar(name, sbar_file)
     await press_escape(cdp)
     if await cdp.js("!!document.querySelector('.sheet-overlay')"):
         raise RuntimeError("Escape did not close the sheet preview")
@@ -243,6 +384,8 @@ async def replay(cdp: CDP, app_url: str, name: str) -> dict:
     await click(cdp, ".sbar-open")  # the link on the SBAR card
     await cdp.until("!!document.querySelector('.sheet-overlay')", 3)
     await press_escape(cdp)
+    out["auditExport"] = await audit_export(cdp, name, folder)
+    out["guide"] = await toxin_guide(cdp, name)
     return out
 
 
@@ -268,11 +411,24 @@ async def drive(app_url: str, chrome_port: int) -> dict:
 
 def problems(report: dict) -> list[str]:
     bad = []
-    states = {"idle": report["idle"], **{f"{c}/{k}": v for c in CASES for k, v in report[c].items() if k != "pdfPages"}}
+    pages = ("rev1", *TAB_IDS, "care", "sheet", "sheetExported")
+    states = {"idle": report["idle"], **{f"{c}/{k}": report[c][k] for c in CASES for k in pages}}
     for name, probe in states.items():
         if probe["scrollWidth"] > 1280 or probe["scrollHeight"] > 800 or any(probe[k] for k in PROBLEMS):
             bad.append(name)
     bad += [f"{c}: sheet printed on {report[c]['pdfPages']} pages" for c in CASES if report[c]["pdfPages"] != 1]
+    if "OS Voice: Off" not in report["idle"]["osVoice"]:
+        bad.append("OS voice is not off by default")
+    for c in CASES:
+        r, want = report[c], EXPECTED[c]
+        if want["dose"] and want["dose"] not in (r["care"]["dose"] or ""):
+            bad.append(f"{c}: dose shows {r['care']['dose']}")
+        if not (r["sheet"]["acuity"] or "").startswith(want["verdict"]):
+            bad.append(f"{c}: sheet acuity {r['sheet']['acuity']}")
+        bad += [f"{c}: {kind} {issue}" for kind in ("sbarExport", "auditExport") for issue in r[kind]["bad"]]
+        for step, g in r["guide"].items():
+            if g["rows"] != 12 or g["clipped"] or g["outside"]:
+                bad.append(f"{c}: guide {step} {g}")
     bad += report["errors"]
     return bad
 
@@ -308,11 +464,14 @@ def main() -> int:
         # copyfile, not copy: a scratch volume's permission bits must not end up in git.
         shutil.copyfile(TMP / "idle.png", DOCS / "screenshot-idle.png")
         shutil.copyfile(TMP / "biscuit-care.png", DOCS / "screenshot-console.png")
-        shutil.copyfile(TMP / "mochi-sheet.png", DOCS / "screenshot-sbar.png")
+        shutil.copyfile(TMP / "mochi-sheet-exported.png", DOCS / "screenshot-sbar.png")
+        shutil.copyfile(TMP / "biscuit-guide.png", DOCS / "screenshot-toxin-guide.png")
         if TAB_SHOTS_DIR:
             Path(TAB_SHOTS_DIR).mkdir(parents=True, exist_ok=True)
             for f in (*TMP.glob("*.png"), *TMP.glob("*.pdf")):
                 shutil.copyfile(f, Path(TAB_SHOTS_DIR) / f.name)
+            for f in DOWNLOADS.glob("*/*"):
+                shutil.copyfile(f, Path(TAB_SHOTS_DIR) / f"{f.parent.name}-{f.name}")
         print(json.dumps(report, indent=1, ensure_ascii=False))
         bad = problems(report)
         if bad:

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TIER_TONE } from "../lib/meter";
 import { formatSbarText, type SbarBrief } from "../lib/sbar";
 import { IntakeSheet } from "./IntakeSheet";
@@ -38,9 +38,11 @@ interface ActionProps {
   brief: SbarBrief | null;
   onPrint: () => void;
   copy?: (text: string) => Promise<boolean>;
+  printLabel?: string;
+  children?: ReactNode;
 }
 
-export function SbarActions({ brief, onPrint, copy = copyText }: ActionProps) {
+export function SbarActions({ brief, onPrint, copy = copyText, printLabel = "Print Vet Handoff", children }: ActionProps) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
   useEffect(() => () => {
@@ -65,8 +67,9 @@ export function SbarActions({ brief, onPrint, copy = copyText }: ActionProps) {
         )}
       </button>
       <button className="btn btn-mini" onClick={onPrint} disabled={!brief}>
-        Print Vet Handoff
+        {printLabel}
       </button>
+      {children}
     </div>
   );
 }

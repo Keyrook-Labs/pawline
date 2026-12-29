@@ -26,7 +26,12 @@ _WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|cero|uno|dos|t
 SPOKEN_PIN_RE = re.compile(
     rf"(\b(?:pin|code|c[oó]digo)\b[^0-9.?!]{{0,20}}?)((?:\d{_SEP}){{3}}\d|(?:\b{_WORD}\b[\s,-]*){{4,}})", re.IGNORECASE
 )
-PHONE_RE = re.compile(r"(?<![\w.])\+[1-9]\d{7,14}\b")
+# E.164, plus the spaced, dashed and bracketed forms a caller says or types.
+PHONE_RE = re.compile(
+    r"(?<![\w.])\+[1-9](?:[\s().-]{0,3}\d){6,14}(?!\w)"  # international
+    r"|(?<![\w.+-])(?:1[\s.-]?)?(?:\(\d{3}\)|\d{3}[\s.-]?)\s?\d{3}[\s.-]?\d{4}(?!\w|[.-]\d)"  # North American
+    r"|(?<![\w.-])\d{3}-\d{4}(?!\w|-\d)"  # local 7-digit
+)
 ACCOUNT_RE = re.compile(r"\b(?:AC|SK)[0-9a-fA-F]{32}\b|\bsk-[A-Za-z0-9_-]{16,}")
 
 
@@ -55,10 +60,11 @@ def redact(value: Any, pins: set[str], key: str | None = None) -> Any:
         return value
     if key in PHONE_KEYS and sum(c.isdigit() for c in value) >= 7:
         return f"{MASK} {value[-4:]}"
+    # Phones first: a PIN pass could otherwise break a number apart and leave the rest of it in the file.
+    value = PHONE_RE.sub(lambda m: f"{MASK} {m.group()[-4:]}", value)
     value = SPOKEN_PIN_RE.sub(lambda m: m.group(1) + MASK, value)
     for pin in pins:
         value = re.sub(rf"(?<![0-9A-Za-z]){_SEP.join(pin)}(?![0-9A-Za-z])", MASK, value)
-    value = PHONE_RE.sub(lambda m: f"{MASK} {m.group()[-4:]}", value)
     return ACCOUNT_RE.sub(MASK, value)
 
 

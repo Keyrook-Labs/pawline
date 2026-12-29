@@ -14,7 +14,7 @@ the browser line for a fully reproducible take: `?demo=1` (Biscuit), then click 
 | 1:15–1:35 | Meter jump + diff | Needle jumps to **86.7 mg/kg**. Priority P2 → P1. All four journey steps complete; the on-call vet hears a private whisper before the owner joins. |
 | 1:35–1:55 | Header switcher → Mochi | "Now a cat." Key `6280`: "Mochi just chewed a petal off the Easter lily on our table!" **RED at once**, "Any exposure", no `mg/kg`. "There is no safe dose of a true lily for a cat. Pawline never asks her to vomit." |
 | 1:55–2:20 | Transcript + case card | Cut in: "¡Espera! Wait — she also licked the water in the lily vase, about thirty minutes ago!" Rev 2: exposure petal + vase water, first contact 30 min ago, decontamination and 48–72 h of IV fluids, transfer to the ER vet. |
-| 2:20–2:45 | Journey step 4 → ER sheet | "One page for the receiving vet: RED, ETA, the contraindication with Merck and FDA citations, the plan, what changed from Rev 1 to Rev 2, and what the owner must not do." Click **Print Vet Handoff**. |
+| 2:20–2:45 | Journey step 4 → ER sheet | "One page for the receiving vet: RED, ETA, the contraindication with Merck and FDA citations, the plan, what changed from Rev 1 to Rev 2, and what the owner must not do." Click **Print Intake Sheet**. |
 | 2:45–2:55 | Close | "Pawline. Exact numbers, safe advice, and a warm handoff to a real vet, at any hour." |
 
 Optional second call: say "Español" and the relay switches TTS and STT to es-US mid-call.

@@ -4,8 +4,9 @@
  * One component for both surfaces: the in-app white-paper preview and `@media print`. All type is sized
  * relative to the paper's own width, so what the preview shows is what prints, on one page.
  */
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SbarBrief, SbarKey, TrailRow } from "../lib/sbar";
+import { downloadSbar } from "../lib/sbarExport";
 import { SbarActions } from "./SbarCard";
 
 export function sheetStamp(at: Date): string {
@@ -255,6 +256,7 @@ interface PreviewProps {
 /** Full-screen white-paper preview. Escape, the backdrop or "Close preview" dismiss it. */
 export function SheetPreview({ brief, onClose, onPrint, copy }: PreviewProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [saved, setSaved] = useState<string | null>(null);
   // The console re-renders ten times a second: keep the latest callback without re-running the focus effect.
   const close = useRef(onClose);
   close.current = onClose;
@@ -279,7 +281,16 @@ export function SheetPreview({ brief, onClose, onPrint, copy }: PreviewProps) {
           <p>
             One page for the receiving veterinarian. {brief.caseLine}. Prints on Letter or A4 exactly as shown.
           </p>
-          <SbarActions brief={brief} onPrint={onPrint} copy={copy} />
+          <SbarActions brief={brief} onPrint={onPrint} copy={copy} printLabel="Print Intake Sheet">
+            <button type="button" className="btn btn-mini" onClick={() => setSaved(downloadSbar(brief))}>
+              Export SBAR (.md)
+            </button>
+          </SbarActions>
+          {saved && (
+            <p className="sheet-saved" role="status">
+              Saved {saved}, without phone numbers, tokens or the owner's name.
+            </p>
+          )}
           <button type="button" ref={closeRef} className="btn btn-soft" onClick={() => close.current()}>
             Close preview
           </button>

@@ -22,6 +22,21 @@ A receptionist can't do `mg/kg` toxicology in their head, and a generic chatbot 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
 
+## What's new in v2.4
+
+- **Toxin Guide (header button): check the engine in one click.** A live what-if dose check over the same deterministic
+  engine the voice agent uses, plus all 12 modeled toxins side by side for dogs and cats. It opens on the case on screen,
+  so Biscuit's `86.7 mg/kg · RED` can be re-derived. Each answer shows the arithmetic, `GREEN` / `AMBER` / `RED`
+  urgency, mechanism, emesis contraindications and linked Merck Veterinary Manual / FDA sources. No language model.
+- **Two reference endpoints:** `GET /api/toxicology/catalog` and `POST /api/toxicology/check`.
+- **Redacted SBAR Markdown (`Export SBAR (.md)` in the intake sheet preview)** for an EHR note or a Slack thread. Phone
+  numbers, tokens, PIN digits and the owner's name are removed, and record text is escaped.
+- **The browser simulator is fenced off from phone calls.** `/ws/relay?sim=1` accepts only `SIM-…` session IDs (or none,
+  and names one) and closes anything else, such as a Twilio `CA…` CallSid, with code `1008`. Browser calls also never
+  replace a phone call on the operator's `live` feed, are evicted from memory first and never send a real SMS.
+- **Audit export fix:** `Export Audit Log (.json)` now masks phone numbers a caller says or types with spaces, dashes or
+  brackets (`206-555-0123`), not only `+E.164` ones. Clinic numbers are masked too.
+
 ## What's new in v2.3
 
 - **False-lily clinical separation (Merck Vet Manual & U.S. FDA):** Only true *Lilium* / *Hemerocallis* lilies trigger
@@ -103,13 +118,21 @@ safety flags (no home emesis, contraindications, allergies), the engine's own do
 the Rev 1 → Rev 2 change, the held bay and an estimated drive time. **Copy SBAR Brief** puts it on the clipboard as plain
 text.
 
-**Open 1-page ER sheet** (or journey step 4) previews the intake sheet as a white page, and **Print Vet Handoff** prints
+**Open 1-page ER sheet** (or journey step 4) previews the intake sheet as a white page, and **Print Intake Sheet** prints
 that same page on Letter or A4. A long call shrinks the type, and condenses a long revision trail, to stay on one page.
+
+**Export SBAR (.md)**, in the same preview, saves `pawline-sbar-<case>.md`: signalment, species and weight, the dose math,
+thresholds and their source, safety flags, a timeline in UTC with the estimated exposure time, the ER bay, ETA and the
+owner checklist. It is built in the browser from the brief on screen. Before anything is written it removes phone numbers
+(including spaced, dashed and zero-width-split forms), Twilio SIDs, API keys, JWTs, simulator session IDs, PIN digits and
+the owner's name, then escapes the text so a pet name or clinic record can't add a link, image, heading or `@mention`.
 
 Sources, as cited on the sheet:
 
 - Chocolate and dog xylitol thresholds match the Merck Veterinary Manual. Pawline's ibuprofen and acetaminophen cut-offs are
   more conservative than Merck's figures, and the brief says so.
+- Chocolate math counts theobromine only. Merck counts caffeine too, so the true methylxanthine dose is somewhat higher;
+  the Toxin Guide says so on every chocolate check.
 - Feline true lilies: the Merck Veterinary Manual covers nephrotoxicity of *Lilium* and *Hemerocallis*, decontamination
   and IV fluids at 2–3× maintenance for 48–72 hours
   ([Houseplants and Ornamentals Toxic to Animals](https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals),
@@ -121,6 +144,25 @@ For a cat's first lily report Pawline holds the warm transfer for one question a
 next words transfer the call, whatever they are, and so does 45 seconds without a word from them. A first report that
 already includes vase water or any sign transfers at once.
 
+## Toxin Guide and reference API
+
+![Toxin Guide over Biscuit's case: RED, 86.7 mg/kg, the dose arithmetic, mechanism, emesis advice and the Merck citation](docs/screenshot-toxin-guide.png)
+
+**Toxin Guide** in the header recalculates as you type. The table lists, per species, the dose that means "go to an ER";
+click a toxin to load it. The check is dose-only: on a live call, signs can raise the urgency, and when the case on screen
+has signs the drawer names them as left out.
+
+```bash
+curl -s localhost:8000/api/toxicology/check -H 'Content-Type: application/json' \
+  -d '{"species":"dog","weight_kg":10,"toxin":"xylitol","amount":1,"unit":"g","minutes_since_ingestion":20}'
+# → "doseMgKg": 100.0, "urgency": "RED", "band": "HYPOGLYCEMIA", "citations": [...], "emesis": {...}
+```
+
+`species` and `toxin` are required (`toxin` is a key from the catalog). `weight_kg` (0.05–120) and `amount` are required
+for mg/kg toxins and optional for any-exposure ones. `unit` defaults to the toxin's usual unit; a unit the toxin does not
+have is a `422`, never a silent substitution. Numbers must be JSON numbers, unknown fields are refused, and a body that
+is not JSON is a `400`. Both endpoints are public, read-only and never call a model.
+
 ## Real phone calls
 
 See [docs/DEPLOY_TWILIO.md](docs/DEPLOY_TWILIO.md). In short: deploy (Fly, Render or ngrok), set `PUBLIC_BASE_URL`
@@ -131,13 +173,14 @@ and Twilio credentials, point your number's voice webhook at `POST {PUBLIC_BASE_
 | Piece | Where | Notes |
 |---|---|---|
 | Toxicology engine | `server/toxicology.py` | 12 toxins × dog/cat, `total_mg / weight_kg`, 4 tiers, symptom floors, emesis contraindications, true vs false lily split, dog xylitol, and owner checklist |
+| Reference API | `server/reference.py` | Toxin catalog and what-if dose check over the same engine, with mechanisms and linked sources |
 | Audit export | `server/audit.py` | Server-side redacted `pawline.audit/v1` JSON export (`GET /api/sessions/{id}/audit`) masking PINs, phones & tokens |
 | Tools | `server/tools.py` | 6 audited tools, SQLite audit rows with latency, Rev diffs, SMS, whisper script |
 | Engines | `server/llm.py` | `mock` (default, offline), `anthropic` (`claude-haiku-4-5`), `openai` (`gpt-4.1-mini`), per-turn fallback |
 | Relay + API | `server/main.py` | TwiML, `/ws/relay`, `/ws/console/{id}` + `live`, token, outbound, sessions, isolated replays |
 | Security | `server/security.py` | HMAC-SHA1 signatures (HTTP + WS), 10/hr token limit, same-origin check |
-| Console | `web/src` | React 19 + TS + Vite, journey bar, case switcher, dose meter, ER bay map, chart + diff, SMS + SBAR + whisper cards, ER intake sheet, transcript |
-| Replay, SBAR, journey, tones | `web/src/lib` | `demo.ts` two guided replays, `sbar.ts` pure formatter, `journey.ts` step logic, `foley.ts` WebAudio cues |
+| Console | `web/src` | React 19 + TS + Vite, journey bar, case switcher, dose meter, ER bay map, chart + diff, SMS + SBAR + whisper cards, ER intake sheet, Toxin Guide, transcript |
+| Replay, SBAR, journey, tones | `web/src/lib` | `demo.ts` two guided replays, `sbar.ts` pure formatter, `sbarExport.ts` redacted Markdown, `toxGuide.ts` reference client, `journey.ts` step logic, `foley.ts` WebAudio cues |
 
 ### The 12 modeled toxins
 
@@ -170,13 +213,15 @@ Five wrong PINs lock entry for 60 s (per caller number on real calls). Unverifie
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                        # 169 backend tests
-cd web && npm run typecheck && npm test && npm run build   # 146 Vitest tests
-.venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome: both replays, both ER sheets
+.venv/bin/pytest -q                                        # 228 backend tests
+cd web && npm run typecheck && npm test && npm run build   # 186 Vitest tests
+.venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome: replays, ER sheets, guide, exports
 ```
 
-The capture script fails on clipping, overlap, any console error or warning, any HTTP 4xx/5xx, or an ER sheet that
-prints on more than one page. It has only been run on macOS with Google Chrome.
+The capture script also runs live Toxin Guide checks and downloads the SBAR Markdown and audit JSON through the real
+buttons, then reads both files back. It fails on clipping, overlap, a wrong figure, a PIN or phone number in a download,
+any console error or warning, any HTTP 4xx/5xx, or an ER sheet that prints on more than one page. It has only been run
+on macOS with Google Chrome.
 
 ## Docs
 

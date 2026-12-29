@@ -1,0 +1,1283 @@
+{
+ "catalog": {
+  "count": 12,
+  "urgency": {
+   "RED": "Critical ER",
+   "AMBER": "Urgent ER or vet callback",
+   "GREEN": "Safe to monitor"
+  },
+  "disclaimer": "Educational triage aid. Not a diagnosis; a licensed veterinarian makes the clinical decision.",
+  "toxins": [
+   {
+    "key": "dark_chocolate",
+    "name": "70% dark chocolate",
+    "nameEs": "chocolate amargo al 70%",
+    "compound": "theobromine",
+    "organ": "cardiac/neurologic",
+    "mechanism": "Theobromine and caffeine block adenosine receptors and raise calcium inside heart and muscle cells: agitation, a fast heart rate, arrhythmias and, at high doses, seizures.",
+    "note": "~228 mg theobromine per oz; a standard snack bar is 1.5 oz (42 g).",
+    "warnings": [
+     "The math counts theobromine only. Caffeine also contributes to chocolate toxicosis (Merck), so the true methylxanthine dose is higher than shown."
+    ],
+    "thresholdNote": "Thresholds: Merck Veterinary Manual, chocolate toxicosis.",
+    "defaultUnit": "bar",
+    "units": [
+     {
+      "unit": "oz",
+      "label": "oz",
+      "mgPerUnit": 228
+     },
+     {
+      "unit": "g",
+      "label": "g",
+      "mgPerUnit": 8.04
+     },
+     {
+      "unit": "bar",
+      "label": "bars",
+      "mgPerUnit": 342.0
+     },
+     {
+      "unit": "square",
+      "label": "squares",
+      "mgPerUnit": 79.8
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": false,
+      "erFromMgKg": 40,
+      "bands": [
+       {
+        "label": "SAFE",
+        "start": 0,
+        "tier": "SAFE_MONITOR",
+        "urgency": "GREEN",
+        "signs": "none expected"
+       },
+       {
+        "label": "MILD GI",
+        "start": 20,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "vomiting, diarrhea, thirst, restlessness"
+       },
+       {
+        "label": "CARDIAC",
+        "start": 40,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "racing heart, arrhythmia, hyperactivity"
+       },
+       {
+        "label": "SEIZURE / CRITICAL",
+        "start": 60,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "tremors, seizures, collapse"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Chocolate Toxicosis in Animals.",
+        "url": "https://www.merckvetmanual.com/toxicology/food-hazards/chocolate-toxicosis-in-animals"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": false,
+      "erFromMgKg": 40,
+      "bands": [
+       {
+        "label": "SAFE",
+        "start": 0,
+        "tier": "SAFE_MONITOR",
+        "urgency": "GREEN",
+        "signs": "none expected"
+       },
+       {
+        "label": "MILD GI",
+        "start": 20,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "vomiting, diarrhea, thirst, restlessness"
+       },
+       {
+        "label": "CARDIAC",
+        "start": 40,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "racing heart, arrhythmia, hyperactivity"
+       },
+       {
+        "label": "SEIZURE / CRITICAL",
+        "start": 60,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "tremors, seizures, collapse"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Chocolate Toxicosis in Animals.",
+        "url": "https://www.merckvetmanual.com/toxicology/food-hazards/chocolate-toxicosis-in-animals"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "milk_chocolate",
+    "name": "milk chocolate",
+    "nameEs": "chocolate con leche",
+    "compound": "theobromine",
+    "organ": "cardiac/neurologic",
+    "mechanism": "Theobromine and caffeine block adenosine receptors and raise calcium inside heart and muscle cells: agitation, a fast heart rate, arrhythmias and, at high doses, seizures.",
+    "note": "~58 mg theobromine per oz; a standard bar is 1.55 oz (44 g).",
+    "warnings": [
+     "The math counts theobromine only. Caffeine also contributes to chocolate toxicosis (Merck), so the true methylxanthine dose is higher than shown."
+    ],
+    "thresholdNote": "Thresholds: Merck Veterinary Manual, chocolate toxicosis.",
+    "defaultUnit": "bar",
+    "units": [
+     {
+      "unit": "oz",
+      "label": "oz",
+      "mgPerUnit": 58
+     },
+     {
+      "unit": "g",
+      "label": "g",
+      "mgPerUnit": 2.05
+     },
+     {
+      "unit": "bar",
+      "label": "bars",
+      "mgPerUnit": 89.9
+     },
+     {
+      "unit": "square",
+      "label": "squares",
+      "mgPerUnit": 20.3
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": false,
+      "erFromMgKg": 40,
+      "bands": [
+       {
+        "label": "SAFE",
+        "start": 0,
+        "tier": "SAFE_MONITOR",
+        "urgency": "GREEN",
+        "signs": "none expected"
+       },
+       {
+        "label": "MILD GI",
+        "start": 20,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "vomiting, diarrhea, thirst, restlessness"
+       },
+       {
+        "label": "CARDIAC",
+        "start": 40,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "racing heart, arrhythmia, hyperactivity"
+       },
+       {
+        "label": "SEIZURE / CRITICAL",
+        "start": 60,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "tremors, seizures, collapse"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Chocolate Toxicosis in Animals.",
+        "url": "https://www.merckvetmanual.com/toxicology/food-hazards/chocolate-toxicosis-in-animals"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": false,
+      "erFromMgKg": 40,
+      "bands": [
+       {
+        "label": "SAFE",
+        "start": 0,
+        "tier": "SAFE_MONITOR",
+        "urgency": "GREEN",
+        "signs": "none expected"
+       },
+       {
+        "label": "MILD GI",
+        "start": 20,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "vomiting, diarrhea, thirst, restlessness"
+       },
+       {
+        "label": "CARDIAC",
+        "start": 40,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "racing heart, arrhythmia, hyperactivity"
+       },
+       {
+        "label": "SEIZURE / CRITICAL",
+        "start": 60,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "tremors, seizures, collapse"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Chocolate Toxicosis in Animals.",
+        "url": "https://www.merckvetmanual.com/toxicology/food-hazards/chocolate-toxicosis-in-animals"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "baking_chocolate",
+    "name": "unsweetened baking chocolate",
+    "nameEs": "chocolate para hornear",
+    "compound": "theobromine",
+    "organ": "cardiac/neurologic",
+    "mechanism": "Theobromine and caffeine block adenosine receptors and raise calcium inside heart and muscle cells: agitation, a fast heart rate, arrhythmias and, at high doses, seizures.",
+    "note": "~390 mg theobromine per oz; one baking square is 1 oz.",
+    "warnings": [
+     "The math counts theobromine only. Caffeine also contributes to chocolate toxicosis (Merck), so the true methylxanthine dose is higher than shown."
+    ],
+    "thresholdNote": "Thresholds: Merck Veterinary Manual, chocolate toxicosis.",
+    "defaultUnit": "bar",
+    "units": [
+     {
+      "unit": "oz",
+      "label": "oz",
+      "mgPerUnit": 390
+     },
+     {
+      "unit": "g",
+      "label": "g",
+      "mgPerUnit": 13.76
+     },
+     {
+      "unit": "bar",
+      "label": "bars",
+      "mgPerUnit": 1560.0
+     },
+     {
+      "unit": "square",
+      "label": "squares",
+      "mgPerUnit": 390.0
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": false,
+      "erFromMgKg": 40,
+      "bands": [
+       {
+        "label": "SAFE",
+        "start": 0,
+        "tier": "SAFE_MONITOR",
+        "urgency": "GREEN",
+        "signs": "none expected"
+       },
+       {
+        "label": "MILD GI",
+        "start": 20,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "vomiting, diarrhea, thirst, restlessness"
+       },
+       {
+        "label": "CARDIAC",
+        "start": 40,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "racing heart, arrhythmia, hyperactivity"
+       },
+       {
+        "label": "SEIZURE / CRITICAL",
+        "start": 60,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "tremors, seizures, collapse"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Chocolate Toxicosis in Animals.",
+        "url": "https://www.merckvetmanual.com/toxicology/food-hazards/chocolate-toxicosis-in-animals"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": false,
+      "erFromMgKg": 40,
+      "bands": [
+       {
+        "label": "SAFE",
+        "start": 0,
+        "tier": "SAFE_MONITOR",
+        "urgency": "GREEN",
+        "signs": "none expected"
+       },
+       {
+        "label": "MILD GI",
+        "start": 20,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "vomiting, diarrhea, thirst, restlessness"
+       },
+       {
+        "label": "CARDIAC",
+        "start": 40,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "racing heart, arrhythmia, hyperactivity"
+       },
+       {
+        "label": "SEIZURE / CRITICAL",
+        "start": 60,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "tremors, seizures, collapse"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Chocolate Toxicosis in Animals.",
+        "url": "https://www.merckvetmanual.com/toxicology/food-hazards/chocolate-toxicosis-in-animals"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "xylitol",
+    "name": "xylitol (sugar-free gum)",
+    "nameEs": "xilitol (chicle sin azúcar)",
+    "compound": "xylitol",
+    "organ": "metabolic/hepatic",
+    "mechanism": "In dogs it triggers a rapid, dose-dependent insulin release, so blood sugar crashes. High doses can also cause liver failure, by a mechanism that is not yet clear.",
+    "note": "Dogs only: Merck links more than 100 mg/kg to hypoglycemia and more than 500 mg/kg to liver failure.",
+    "warnings": [
+     "Low blood sugar can start within 30 minutes, or be delayed 12–18 hours with some gums (Merck).",
+     "Activated charcoal does not bind xylitol (Merck).",
+     "Assumes 1 g xylitol per piece, the high end of 0.22–1.0 g. Check the pack."
+    ],
+    "thresholdNote": "Thresholds: Merck Veterinary Manual, xylitol toxicosis (dogs: >100 mg/kg hypoglycemia, >500 mg/kg liver failure).",
+    "defaultUnit": "piece",
+    "units": [
+     {
+      "unit": "piece",
+      "label": "pieces",
+      "mgPerUnit": 1000
+     },
+     {
+      "unit": "g",
+      "label": "g",
+      "mgPerUnit": 1000
+     },
+     {
+      "unit": "tsp",
+      "label": "tsp",
+      "mgPerUnit": 4000
+     },
+     {
+      "unit": "mg",
+      "label": "mg",
+      "mgPerUnit": 1
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": false,
+      "erFromMgKg": 100,
+      "bands": [
+       {
+        "label": "SUB-THRESHOLD",
+        "start": 0,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "may be none; watch for weakness or wobbling"
+       },
+       {
+        "label": "HYPOGLYCEMIA",
+        "start": 100,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "weakness, wobbling, seizures as soon as 30 min"
+       },
+       {
+        "label": "HEPATIC NECROSIS",
+        "start": 500,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "low blood sugar, then liver failure in 24-48 h"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Xylitol Toxicosis in Dogs (>100 mg/kg hypoglycemia, >500 mg/kg liver injury).",
+        "url": "https://www.merckvetmanual.com/toxicology/food-hazards/xylitol-toxicosis-in-dogs"
+       },
+       {
+        "text": "U.S. FDA: Paws Off Xylitol (also sold as birch sugar).",
+        "url": "https://www.fda.gov/consumers/consumer-updates/paws-xylitol-its-dangerous-dogs"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "NOT A KNOWN CAT RISK",
+        "start": 0,
+        "tier": "SAFE_MONITOR",
+        "urgency": "GREEN",
+        "signs": "none from xylitol itself"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Xylitol Toxicosis in Dogs (reported in dogs only; cats are not at risk).",
+        "url": "https://www.merckvetmanual.com/toxicology/food-hazards/xylitol-toxicosis-in-dogs"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "ibuprofen",
+    "name": "ibuprofen",
+    "nameEs": "ibuprofeno",
+    "compound": "ibuprofen",
+    "organ": "GI/renal",
+    "mechanism": "Blocks the COX enzymes that make protective prostaglandins, injuring the stomach lining and kidneys. Very high doses also affect the brain.",
+    "note": "200 mg per standard tablet.",
+    "warnings": [
+     "Cats are poisoned at about half the dog dose (Merck)."
+    ],
+    "thresholdNote": "Conservative triage cut-offs; Merck Veterinary Manual figures for dogs are higher (GI 100–125, renal 175–300, CNS >400 mg/kg).",
+    "defaultUnit": "tablet",
+    "units": [
+     {
+      "unit": "tablet",
+      "label": "tablets",
+      "mgPerUnit": 200
+     },
+     {
+      "unit": "mg",
+      "label": "mg",
+      "mgPerUnit": 1
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": false,
+      "erFromMgKg": 50,
+      "bands": [
+       {
+        "label": "SUB-THRESHOLD",
+        "start": 0,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "possible stomach upset"
+       },
+       {
+        "label": "GI ULCER",
+        "start": 50,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "vomiting, black stool, stomach ulcers"
+       },
+       {
+        "label": "RENAL",
+        "start": 100,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "acute kidney injury"
+       },
+       {
+        "label": "CNS / CRITICAL",
+        "start": 175,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "seizures, coma"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Toxicoses From Human Analgesics in Animals.",
+        "url": "https://www.merckvetmanual.com/toxicology/toxicoses-from-human-analgesics/toxicoses-from-human-analgesics-in-animals"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": false,
+      "erFromMgKg": 25,
+      "bands": [
+       {
+        "label": "SUB-THRESHOLD",
+        "start": 0,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "possible stomach upset"
+       },
+       {
+        "label": "GI ULCER",
+        "start": 25,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "vomiting, stomach ulcers"
+       },
+       {
+        "label": "RENAL",
+        "start": 50,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "acute kidney injury"
+       },
+       {
+        "label": "CNS / CRITICAL",
+        "start": 87.5,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "seizures, coma"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Toxicoses From Human Analgesics in Animals.",
+        "url": "https://www.merckvetmanual.com/toxicology/toxicoses-from-human-analgesics/toxicoses-from-human-analgesics-in-animals"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "grapes_raisins",
+    "name": "grapes or raisins",
+    "nameEs": "uvas o pasas",
+    "compound": "tartaric acid (suspected)",
+    "organ": "renal",
+    "mechanism": "Not proven; tartaric acid is the proposed toxin. Dogs clear it poorly, so it can build up in kidney tubule cells and cause acute kidney failure.",
+    "note": "Idiosyncratic: no safe dose is established in dogs.",
+    "warnings": [
+     "Triaged conservatively: any amount is urgent for a dog. Merck's rough risk figure is more than one grape or raisin per 4.5 kg (10 lb)."
+    ],
+    "thresholdNote": null,
+    "defaultUnit": "grape",
+    "units": [
+     {
+      "unit": "grape",
+      "label": "grapes",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "raisin",
+      "label": "raisins",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "handful",
+      "label": "handfuls",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "oz",
+      "label": "oz",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "box",
+      "label": "boxes",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "g",
+      "label": "g",
+      "mgPerUnit": null
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "ANY INGESTION · RENAL",
+        "start": 0,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "vomiting, then kidney failure in 24-72 h"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Grape, Raisin, and Tamarind Toxicosis in Dogs.",
+        "url": "https://www.merckvetmanual.com/toxicology/food-hazards/raisin-and-grape-toxicosis-in-dogs"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "REPORTED RENAL RISK",
+        "start": 0,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "vomiting; kidney injury reported"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Grape, Raisin, and Tamarind Toxicosis in Dogs (reports in cats are anecdotal).",
+        "url": "https://www.merckvetmanual.com/toxicology/food-hazards/raisin-and-grape-toxicosis-in-dogs"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "lilies",
+    "name": "true lily (Lilium/Hemerocallis)",
+    "nameEs": "lirio",
+    "compound": "lily nephrotoxin",
+    "organ": "renal",
+    "mechanism": "An unidentified toxin damages the kidney tubules of cats, leading to acute kidney failure. Dogs get only mild stomach upset.",
+    "note": "Any leaf, petal, pollen or vase water is an emergency for cats.",
+    "warnings": [
+     "Cats: petals, leaves, pollen and vase water are all toxic, and a delay of 18 hours or more usually means irreversible kidney failure (FDA)."
+    ],
+    "thresholdNote": null,
+    "defaultUnit": "leaf",
+    "units": [
+     {
+      "unit": "leaf",
+      "label": "leaves",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "flower",
+      "label": "flowers",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "petal",
+      "label": "petals",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "pollen",
+      "label": "pollen dustings",
+      "mgPerUnit": null
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "MILD GI ONLY",
+        "start": 0,
+        "tier": "SAFE_MONITOR",
+        "urgency": "GREEN",
+        "signs": "mild stomach upset"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals (cats are the sensitive species).",
+        "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+       },
+       {
+        "text": "U.S. FDA: Lovely Lilies and Curious Cats (dogs may have minor stomach upset; no kidney failure).",
+        "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "EMERGENCY · KIDNEY INJURY",
+        "start": 0,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "drooling, vomiting in 1-3 h; kidney failure in 24-72 h"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals; Principles of Toxicosis Treatment.",
+        "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+       },
+       {
+        "text": "U.S. FDA: Lovely Lilies and Curious Cats (pollen, vase water, 18-hour window).",
+        "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "peace_lily",
+    "name": "peace lily (Spathiphyllum)",
+    "nameEs": "lirio de la paz (Spathiphyllum)",
+    "compound": "insoluble calcium oxalate crystals",
+    "organ": "oral/airway",
+    "mechanism": "Needle-like insoluble calcium oxalate crystals injure the mouth and throat when the plant is chewed. They do not harm the kidneys.",
+    "note": "Not a true lily: insoluble calcium oxalates irritate the mouth and do not injure the kidneys.",
+    "warnings": [
+     "Breathing trouble from a swollen mouth or airway is uncommon but possible (FDA)."
+    ],
+    "thresholdNote": null,
+    "defaultUnit": "leaf",
+    "units": [
+     {
+      "unit": "leaf",
+      "label": "leaves",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "flower",
+      "label": "flowers",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "petal",
+      "label": "petals",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "pollen",
+      "label": "pollen dustings",
+      "mgPerUnit": null
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "CALCIUM OXALATE · VET REVIEW",
+        "start": 0,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "drooling, pawing at the mouth, vomiting; swelling is uncommon"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals (insoluble calcium oxalates; no renal injury).",
+        "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+       },
+       {
+        "text": "U.S. FDA: Lovely Lilies and Curious Cats (peace and calla lilies are not true lilies).",
+        "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "CALCIUM OXALATE · VET REVIEW",
+        "start": 0,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "drooling, pawing at the mouth, vomiting; swelling is uncommon"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals (insoluble calcium oxalates; no renal injury).",
+        "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+       },
+       {
+        "text": "U.S. FDA: Lovely Lilies and Curious Cats (peace and calla lilies are not true lilies).",
+        "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "calla_lily",
+    "name": "calla lily (Zantedeschia)",
+    "nameEs": "cala (Zantedeschia)",
+    "compound": "insoluble calcium oxalate crystals",
+    "organ": "oral/airway",
+    "mechanism": "Needle-like insoluble calcium oxalate crystals injure the mouth and throat when the plant is chewed. They do not harm the kidneys.",
+    "note": "Not a true lily: insoluble calcium oxalates irritate the mouth and do not injure the kidneys.",
+    "warnings": [
+     "Breathing trouble from a swollen mouth or airway is uncommon but possible (FDA)."
+    ],
+    "thresholdNote": null,
+    "defaultUnit": "leaf",
+    "units": [
+     {
+      "unit": "leaf",
+      "label": "leaves",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "flower",
+      "label": "flowers",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "petal",
+      "label": "petals",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "pollen",
+      "label": "pollen dustings",
+      "mgPerUnit": null
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "CALCIUM OXALATE · VET REVIEW",
+        "start": 0,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "drooling, pawing at the mouth, vomiting; swelling is uncommon"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals (insoluble calcium oxalates; no renal injury).",
+        "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+       },
+       {
+        "text": "U.S. FDA: Lovely Lilies and Curious Cats (peace and calla lilies are not true lilies).",
+        "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "CALCIUM OXALATE · VET REVIEW",
+        "start": 0,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "drooling, pawing at the mouth, vomiting; swelling is uncommon"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals (insoluble calcium oxalates; no renal injury).",
+        "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+       },
+       {
+        "text": "U.S. FDA: Lovely Lilies and Curious Cats (peace and calla lilies are not true lilies).",
+        "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "peruvian_lily",
+    "name": "Peruvian lily (Alstroemeria)",
+    "nameEs": "lirio del Perú (Alstroemeria)",
+    "compound": "tulipalin A",
+    "organ": "GI",
+    "mechanism": "Tulipalin A, a mild irritant: stomach upset after large amounts, with no kidney failure.",
+    "note": "Not a true lily: no kidney failure in cats.",
+    "warnings": [
+     "Confirm the plant: an Easter, tiger, Asiatic or day lily is an emergency for cats."
+    ],
+    "thresholdNote": null,
+    "defaultUnit": "leaf",
+    "units": [
+     {
+      "unit": "leaf",
+      "label": "leaves",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "flower",
+      "label": "flowers",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "petal",
+      "label": "petals",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "pollen",
+      "label": "pollen dustings",
+      "mgPerUnit": null
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "MILD GI ONLY",
+        "start": 0,
+        "tier": "SAFE_MONITOR",
+        "urgency": "GREEN",
+        "signs": "mild vomiting or diarrhea after a large amount"
+       }
+      ],
+      "citations": [
+       {
+        "text": "U.S. FDA: Lovely Lilies and Curious Cats (mild stomach upset after large amounts; no kidney failure).",
+        "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+       },
+       {
+        "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals (Alstroemeria is not a true lily).",
+        "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+       },
+       {
+        "text": "Tulipalin A in Peruvian lily: PubMed 36446113 (a human dermatology review).",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/36446113/"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "MILD GI ONLY",
+        "start": 0,
+        "tier": "SAFE_MONITOR",
+        "urgency": "GREEN",
+        "signs": "mild vomiting or diarrhea after a large amount"
+       }
+      ],
+      "citations": [
+       {
+        "text": "U.S. FDA: Lovely Lilies and Curious Cats (mild stomach upset after large amounts; no kidney failure).",
+        "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+       },
+       {
+        "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals (Alstroemeria is not a true lily).",
+        "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+       },
+       {
+        "text": "Tulipalin A in Peruvian lily: PubMed 36446113 (a human dermatology review).",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/36446113/"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "lily_of_the_valley",
+    "name": "lily of the valley (Convallaria majalis)",
+    "nameEs": "lirio de los valles (Convallaria)",
+    "compound": "cardiac glycosides",
+    "organ": "cardiac",
+    "mechanism": "Cardiac glycosides block the sodium–potassium pump in heart muscle, causing arrhythmias and high blood potassium.",
+    "note": "Dangerous to dogs and cats: signs are expected within 2 hours.",
+    "warnings": [
+     "Signs are expected within 2 hours and can last for days (Merck)."
+    ],
+    "thresholdNote": null,
+    "defaultUnit": "leaf",
+    "units": [
+     {
+      "unit": "leaf",
+      "label": "leaves",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "flower",
+      "label": "flowers",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "petal",
+      "label": "petals",
+      "mgPerUnit": null
+     },
+     {
+      "unit": "pollen",
+      "label": "pollen dustings",
+      "mgPerUnit": null
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "EMERGENCY · CARDIAC GLYCOSIDES",
+        "start": 0,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "vomiting, weakness, abnormal heart rhythm"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals (Convallaria majalis, cardiac glycosides).",
+        "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+       },
+       {
+        "text": "U.S. FDA: Lovely Lilies and Curious Cats (very dangerous to cats and dogs).",
+        "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": true,
+      "erFromMgKg": null,
+      "bands": [
+       {
+        "label": "EMERGENCY · CARDIAC GLYCOSIDES",
+        "start": 0,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "vomiting, weakness, abnormal heart rhythm"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals (Convallaria majalis, cardiac glycosides).",
+        "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+       },
+       {
+        "text": "U.S. FDA: Lovely Lilies and Curious Cats (very dangerous to cats and dogs).",
+        "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "key": "acetaminophen",
+    "name": "acetaminophen (Tylenol)",
+    "nameEs": "acetaminofén (Tylenol)",
+    "compound": "acetaminophen",
+    "organ": "hepatic/blood",
+    "mechanism": "Once the liver's safe pathways are saturated a toxic metabolite builds up: damaged red cells (methemoglobinemia), mainly in cats, and liver injury, mainly in dogs.",
+    "note": "325 mg regular, 500 mg extra-strength tablet.",
+    "warnings": [
+     "Some cats show signs at 10 mg/kg (Merck). There is no safe home dose."
+    ],
+    "thresholdNote": "Conservative triage cut-offs; Merck Veterinary Manual: dogs show signs above 100 mg/kg, cats usually 40–50 (some at 10).",
+    "defaultUnit": "tablet",
+    "units": [
+     {
+      "unit": "tablet",
+      "label": "tablets",
+      "mgPerUnit": 325
+     },
+     {
+      "unit": "extra_strength",
+      "label": "extra-strength tablets",
+      "mgPerUnit": 500
+     },
+     {
+      "unit": "mg",
+      "label": "mg",
+      "mgPerUnit": 1
+     }
+    ],
+    "species": {
+     "dog": {
+      "doseIndependent": false,
+      "erFromMgKg": 75,
+      "bands": [
+       {
+        "label": "SUB-THRESHOLD",
+        "start": 0,
+        "tier": "VET_CALLBACK",
+        "urgency": "AMBER",
+        "signs": "possible stomach upset"
+       },
+       {
+        "label": "HEPATIC / MetHb",
+        "start": 75,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "liver injury, methemoglobinemia"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Toxicoses From Human Analgesics in Animals.",
+        "url": "https://www.merckvetmanual.com/toxicology/toxicoses-from-human-analgesics/toxicoses-from-human-analgesics-in-animals"
+       }
+      ]
+     },
+     "cat": {
+      "doseIndependent": false,
+      "erFromMgKg": 0,
+      "bands": [
+       {
+        "label": "ANY DOSE",
+        "start": 0,
+        "tier": "URGENT_ER",
+        "urgency": "AMBER",
+        "signs": "cats cannot metabolise acetaminophen"
+       },
+       {
+        "label": "METHEMOGLOBINEMIA",
+        "start": 10,
+        "tier": "CRITICAL_ER",
+        "urgency": "RED",
+        "signs": "brown gums, facial swelling, breathing trouble"
+       }
+      ],
+      "citations": [
+       {
+        "text": "Merck Veterinary Manual: Toxicoses From Human Analgesics in Animals.",
+        "url": "https://www.merckvetmanual.com/toxicology/toxicoses-from-human-analgesics/toxicoses-from-human-analgesics-in-animals"
+       }
+      ]
+     }
+    }
+   }
+  ]
+ },
+ "checks": {
+  "biscuit": {
+   "toxin": "baking_chocolate",
+   "toxinName": "unsweetened baking chocolate",
+   "compound": "theobromine",
+   "species": "dog",
+   "weightKg": 18.0,
+   "weightLb": 39.7,
+   "amount": 4.0,
+   "unit": "square",
+   "minutesSinceIngestion": 15.0,
+   "anyExposure": false,
+   "mgPerUnit": 390.0,
+   "totalMg": 1560.0,
+   "doseMgKg": 86.7,
+   "formula": "4 squares × 390 mg = 1560 mg ÷ 18.00 kg",
+   "assumption": "",
+   "tier": "CRITICAL_ER",
+   "erRequired": true,
+   "band": "SEIZURE / CRITICAL",
+   "expectedSigns": "tremors, seizures, collapse",
+   "nextThresholdMgKg": null,
+   "emesis": {
+    "homeInduction": false,
+    "instruction": "Do not induce vomiting at home unless a veterinarian tells you to.",
+    "vetMayConsider": true,
+    "contraindications": [],
+    "windowMinutes": 120,
+    "windowRemainingMin": 105
+   },
+   "doNot": [
+    "Do not induce vomiting unless a vet tells you to.",
+    "No food, milk, oil or human medicine.",
+    "Bring the wrapper or packaging."
+   ],
+   "erProtocol": [],
+   "disclaimer": "Educational triage aid. Not a diagnosis; a licensed veterinarian makes the clinical decision.",
+   "urgency": "RED",
+   "mechanism": "Theobromine and caffeine block adenosine receptors and raise calcium inside heart and muscle cells: agitation, a fast heart rate, arrhythmias and, at high doses, seizures.",
+   "warnings": [
+    "The math counts theobromine only. Caffeine also contributes to chocolate toxicosis (Merck), so the true methylxanthine dose is higher than shown."
+   ],
+   "thresholdNote": "Thresholds: Merck Veterinary Manual, chocolate toxicosis.",
+   "citations": [
+    {
+     "text": "Merck Veterinary Manual: Chocolate Toxicosis in Animals.",
+     "url": "https://www.merckvetmanual.com/toxicology/food-hazards/chocolate-toxicosis-in-animals"
+    }
+   ],
+   "scope": "Dose only: signs are not considered here. On a live call, signs can raise the urgency."
+  },
+  "catLily": {
+   "toxin": "lilies",
+   "toxinName": "true lily (Lilium/Hemerocallis)",
+   "compound": "lily nephrotoxin",
+   "species": "cat",
+   "weightKg": null,
+   "weightLb": null,
+   "amount": null,
+   "unit": null,
+   "minutesSinceIngestion": null,
+   "anyExposure": true,
+   "mgPerUnit": null,
+   "totalMg": null,
+   "doseMgKg": null,
+   "formula": "Any exposure: amount not reported (dose-independent)",
+   "assumption": "",
+   "tier": "CRITICAL_ER",
+   "erRequired": true,
+   "band": "EMERGENCY · KIDNEY INJURY",
+   "expectedSigns": "drooling, vomiting in 1-3 h; kidney failure in 24-72 h",
+   "nextThresholdMgKg": null,
+   "emesis": {
+    "homeInduction": false,
+    "instruction": "Never try to make a cat vomit at home; only a veterinarian can do that safely.",
+    "vetMayConsider": true,
+    "contraindications": [
+     "Hydrogen peroxide is unsafe for cats; never give it at home."
+    ],
+    "windowMinutes": 120,
+    "windowRemainingMin": null
+   },
+   "doNot": [
+    "Do not make your cat vomit at home: no peroxide, salt or fingers down the throat.",
+    "No food, milk, oil or human medicine.",
+    "Bring the plant or a photo of it.",
+    "Hydrogen peroxide is unsafe for cats; never give it at home."
+   ],
+   "erProtocol": [
+    "Decontaminate: wash off pollen; if recent and neurologically appropriate, vet-induced emesis, antiemetic, one dose of activated charcoal with cathartic.",
+    "IV fluid diuresis at 2–3× maintenance for 48–72 hours.",
+    "Baseline CBC, chemistry, urinalysis; renal values every 24 h for 72 h; dialysis if anuric."
+   ],
+   "disclaimer": "Educational triage aid. Not a diagnosis; a licensed veterinarian makes the clinical decision.",
+   "urgency": "RED",
+   "mechanism": "An unidentified toxin damages the kidney tubules of cats, leading to acute kidney failure. Dogs get only mild stomach upset.",
+   "warnings": [
+    "Cats: petals, leaves, pollen and vase water are all toxic, and a delay of 18 hours or more usually means irreversible kidney failure (FDA)."
+   ],
+   "thresholdNote": null,
+   "citations": [
+    {
+     "text": "Merck Veterinary Manual: Houseplants and Ornamentals Toxic to Animals; Principles of Toxicosis Treatment.",
+     "url": "https://www.merckvetmanual.com/toxicology/poisonous-plants/houseplants-and-ornamentals-toxic-to-animals"
+    },
+    {
+     "text": "U.S. FDA: Lovely Lilies and Curious Cats (pollen, vase water, 18-hour window).",
+     "url": "https://www.fda.gov/animal-veterinary/animal-health-literacy/lovely-lilies-and-curious-cats-dangerous-combination"
+    }
+   ],
+   "scope": "Dose only: signs are not considered here. On a live call, signs can raise the urgency."
+  }
+ }
+}

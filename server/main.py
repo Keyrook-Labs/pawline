@@ -15,16 +15,17 @@ from pathlib import Path
 from typing import Callable
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__
+from . import __version__, reference
 from .audit import build_audit
 from .config import Settings, load_settings
 from .db import Database
 from .llm import AgentTurn, BaseEngine, make_engine
 from .security import SlidingWindowLimiter, same_origin, validate_twilio_signature
-from .session import CallSession
+from .session import SIM_PREFIX, CallSession, simulator_session_id
 from .tools import ToolRunner, build_whisper
 from .twiml import handoff_twiml, voice_twiml, whisper_twiml
 
@@ -43,10 +44,17 @@ class SessionRegistry:
         self._items.pop(session.session_id, None)
         self._items[session.session_id] = session
         while len(self._items) > MAX_SESSIONS:
-            self._items.popitem(last=False)
-        if track_latest:
+            # Browser calls are anonymous, so they go first: a flood of them cannot push a phone call out of memory.
+            browser = (k for k, s in self._items.items() if s.mode == "sim" and k != session.session_id)
+            del self._items[next(browser, next(iter(self._items)))]
+        if track_latest and self.owns_live_feed(session):
             self.latest_id = session.session_id
         return session
+
+    def owns_live_feed(self, session: CallSession) -> bool:
+        """Phone calls own the operator's ``live`` feed: a browser call shows there only until there is one."""
+        latest = self.latest()
+        return session.mode == "twilio" or latest is None or latest.mode != "twilio"
 
     def get(self, sid: str) -> CallSession | None:
         return self._items.get(sid)
@@ -61,9 +69,10 @@ class SessionRegistry:
 class ConsoleHub:
     """Fan-out of session snapshots to console WebSockets (per session + the `live` operator feed)."""
 
-    def __init__(self, clock: Callable[[], float]):
+    def __init__(self, clock: Callable[[], float], on_live: Callable[[CallSession], bool] = lambda _: True):
         self.subs: dict[str, set[WebSocket]] = {}
         self.clock = clock
+        self.on_live = on_live
 
     def add(self, key: str, ws: WebSocket) -> None:
         self.subs.setdefault(key, set()).add(ws)
@@ -73,7 +82,7 @@ class ConsoleHub:
 
     async def publish(self, session: CallSession) -> None:
         targets = list(self.subs.get(session.session_id, set()))
-        if not session.demo:
+        if not session.demo and self.on_live(session):
             targets += list(self.subs.get("live", set()))
         if not targets:
             return
@@ -100,7 +109,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                   lifespan=lifespan)
     engine: BaseEngine = make_engine(settings, clock)
     registry = SessionRegistry()
-    hub = ConsoleHub(clock)
+    hub = ConsoleHub(clock, on_live=registry.owns_live_feed)
     limiter = SlidingWindowLimiter(settings.token_rate_limit_per_hour, 3600, clock)
     app.state.settings, app.state.db, app.state.engine = settings, db, engine
     app.state.registry, app.state.hub, app.state.limiter = registry, hub, limiter
@@ -112,6 +121,14 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         resp.headers.setdefault("Referrer-Policy", "same-origin")
         resp.headers.setdefault("X-Frame-Options", "DENY")
         return resp
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # The input is never echoed back: NaN or Infinity in it cannot be serialised and would turn a 422 into a 500.
+        errors = [{"type": e["type"], "loc": [p if isinstance(p, int) else ascii(p)[1:-1][:40] for p in e["loc"]],
+                   "msg": e["msg"]} for e in exc.errors()]
+        status = 400 if any(e["type"] == "json_invalid" for e in errors) else 422
+        return JSONResponse({"detail": errors}, status_code=status)
 
     # ------------------------------------------------------------- helpers
     def bases(headers, scheme: str) -> tuple[str, str]:
@@ -279,11 +296,16 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                     continue
                 typ = msg.get("type")
                 if typ == "setup":
-                    sid = str(msg.get("callSid") or msg.get("sessionId") or secrets.token_hex(8))[:64]
-                    if sim and not sid.startswith("SIM-"):
-                        sid = "SIM-" + sid
-                    if not sim and sid.startswith("SIM-"):
-                        sid = "CA" + sid[4:]
+                    requested = msg.get("callSid") or msg.get("sessionId")
+                    if sim:
+                        sid = simulator_session_id(requested)
+                        if sid is None:
+                            await ws.close(code=1008, reason="simulator session IDs must start with SIM-")
+                            return
+                    else:
+                        sid = str(requested or secrets.token_hex(8))[:64]
+                        if sid.startswith(SIM_PREFIX):
+                            sid = "CA" + sid[4:]
                     if demo and not sid.startswith("SIM-DEMO-"):
                         sid = "SIM-DEMO-" + sid[4:]
                     if not demo and sid.startswith("SIM-DEMO-"):
@@ -385,6 +407,20 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
     @app.get("/api/clinics")
     def clinics() -> dict:
         return {"clinics": db.clinics()}
+
+    # Public reference data: no session, no model, nothing stored.
+    @app.get("/api/toxicology/catalog")
+    def toxicology_catalog() -> dict:
+        return reference.catalog()
+
+    @app.post("/api/toxicology/check")
+    def toxicology_check(body: reference.CheckRequest) -> dict:
+        try:
+            return reference.check(body)
+        except reference.CheckError as exc:
+            raise HTTPException(status_code=422, detail=[
+                {"type": "value_error", "loc": ["body", exc.field], "msg": str(exc)}
+            ])
 
     @app.get("/api/twilio/token")
     def twilio_token(request: Request) -> JSONResponse:

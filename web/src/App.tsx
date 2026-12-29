@@ -10,6 +10,7 @@ import { JourneyBar } from "./components/JourneyBar";
 import { PatientCard } from "./components/PatientCard";
 import { PrintSheet } from "./components/SbarCard";
 import { SmsHandoff } from "./components/SmsHandoff";
+import { ToxinGuide } from "./components/ToxinGuide";
 import { Transcript } from "./components/Transcript";
 import { CheckIcon, VoiceLine, type LineState } from "./components/VoiceLine";
 import { SCENARIOS, demoScenario, demoSessionId, runDemoReplay, sleep, type DemoDriver, type DemoFlag, type ScenarioId } from "./lib/demo";
@@ -58,6 +59,7 @@ export default function App() {
   const [micActive, setMicActive] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [drawer, setDrawer] = useState(false);
+  const [guide, setGuide] = useState(false);
   const [consoleKey, setConsoleKey] = useState(() => localStorage.getItem("pawline.consoleKey") ?? "");
   const [health, setHealth] = useState<Record<string, unknown> | null>(null);
   const [clinics, setClinics] = useState<Clinic[]>([]);
@@ -538,7 +540,21 @@ export default function App() {
             </button>
             <button
               className="btn btn-soft"
-              onClick={() => setDrawer((d) => !d)}
+              onClick={() => {
+                setDrawer(false);
+                setGuide((g) => !g);
+              }}
+              aria-expanded={guide}
+              title="Toxin reference and what-if dose check"
+            >
+              Toxin Guide
+            </button>
+            <button
+              className="btn btn-soft"
+              onClick={() => {
+                setGuide(false);
+                setDrawer((d) => !d);
+              }}
               aria-expanded={drawer}
               aria-label="Protocol Inspector"
               title="Protocol Inspector"
@@ -622,6 +638,12 @@ export default function App() {
         health={health}
         tonesMuted={tonesMuted}
         onToggleTones={toggleTones}
+      />
+      <ToxinGuide
+        open={guide}
+        onClose={() => setGuide(false)}
+        assessment={snap?.assessment ?? null}
+        caseId={c?.caseId ?? null}
       />
     </div>
     {sheetOpen && sbar && <SheetPreview brief={sbar} onClose={() => setSheetOpen(false)} onPrint={() => window.print()} />}
