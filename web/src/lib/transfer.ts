@@ -43,7 +43,7 @@ export function lineText(h: Pick<Handoff, "status"> | null | undefined): string 
   const phase = transferPhase(h.status);
   if (h.status === "completed") return "Transfer completed";
   if (phase === "connected") return "Vet connected";
-  if (phase === "accepted") return "Vet accepted · bridging";
+  if (phase === "accepted") return "Vet bridging";
   return phase === "failed" ? "Vet not connected" : "Bridging to ER vet";
 }
 

@@ -25,12 +25,12 @@ gums goes to the vet on that turn, whatever is known about the toxin or the weig
 When the owner interrupts with a correction, Pawline rolls back the speech the caller never heard, recalculates, and
 amends the case to a new revision with a field-by-field diff.
 
-**The vet accepts the call.** For critical cases Twilio dials the on-call ER veterinarian with
+**The vet accepts the call, and bridge confirmation is verified.** For critical cases Twilio dials the on-call ER veterinarian with
 `<Dial action="/twilio/dial-status"><Number url="/twilio/vet-whisper">`. The vet hears the current revision's SBAR
 inside `<Gather numDigits="1">` ("…revision 2: 10 kilogram dog, 240 milligrams per kilogram ibuprofen, critical tier…
-Press 1 to accept and join the pet owner now"). Only **1** bridges the owner. A connected owner is thanked; if nobody
-accepts, the owner is told plainly and sent to the nearest ER. The console shows `Bridging (Whispering Rev 2 to Vet)`
-and then `Vet Pressed 1 · Accepted & Connected`, and checks off the handoff only then.
+Press 1 to accept and join the pet owner now"). Only **1** bridges the owner. A connected owner (`DialBridged=true`) is thanked; if nobody
+accepts or the bridge fails (`DialBridged=false`), the owner is told plainly and sent to the nearest ER. The console shows `Bridging (Whispering Rev 2 to Vet)`,
+then `Vet Pressed 1 · Bridging to Owner` while connecting, and checks off Step 4 (`Transfer completed · bridge confirmed`) only after bridge confirmation. If ConversationRelay itself fails (`ErrorCode` / `SessionStatus=failed`), `/twiml/handoff` speaks an emergency failover message with the nearest ER and ASPCA Poison Control instead of hanging up silently.
 
 **Honest routing.** The demo clinic list is invented (Seattle 555 numbers), so it appears only in the simulator,
 labelled as a demo with a simulated bay. A phone caller hears a clinic the operator configured, or "your nearest 24-hour
@@ -70,12 +70,11 @@ The replays drive the live `/ws/relay` socket on a fresh, unsaved session, so th
 - **Console:** React 19 + TypeScript + Vite. A bespoke SVG threshold meter with the Rev 1 → Rev 2 jump, a labelled ER
   directory, triage chart with revision diff, SMS, SBAR and press-1 transfer views, Watch Live Calls, a bilingual
   transcript with struck-through rolled-back speech, a protocol inspector, and quiet WebAudio line tones (never OS speech).
-- **Tests:** 366 pytest tests (dose maths and count × strength, red flags and what must not count as one, the transfer
-  state machine and its TwiML, DTMF 1 / decline / silence, `DialCallStatus` outcomes, honest directory routing for phone
-  callers, the phone-only live feed, audit redaction of names and CallSids, lily separation, simulator isolation, HMAC,
-  PIN lockout, barge-in, Spanish, both replays) and 243 Vitest tests (the journey bar never checks off a ringing
-  transfer, vet controls on simulator calls only, honest ER directory states, redacted exports, replay parity, SBAR and
-  intake sheet, Toxin Guide) — **609 tests total**. The web tests format fixtures that backend tests check against the
+- **Tests:** 378 pytest tests (dose maths and count × strength, mixed-exposure risk prioritization, unlisted high-risk poisons like rat poison, red flags including double-negated active seizures, the transfer
+  state machine and its TwiML/failover, DTMF 1 / decline / silence / late press-1 rejection, `DialCallStatus` & `DialBridged=false` outcomes, honest directory routing for phone
+  callers, masked live PSTN snapshots preserving ASPCA 888-426-4435, audit redaction of names/CallSids/partial PINs, lily separation, simulator isolation, HMAC,
+  PIN lockout, barge-in, Spanish, both replays) and 243 Vitest tests (the journey bar checks off handoff only on bridge confirmation, vet controls on simulator calls only, honest ER directory states, redacted exports, replay parity, SBAR and
+  intake sheet, Toxin Guide) — **621 tests total**. The web tests format fixtures that backend tests check against the
   live engine and API.
 
 ## Challenges

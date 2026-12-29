@@ -243,7 +243,7 @@ def _qty(word: str) -> float | None:
 
 
 ACTIVE_CONT_RE = re.compile(
-    r"\b(?:hasn'?t|haven'?t|won'?t|can'?t|cannot|doesn'?t|isn'?t|aren'?t|never|no)\s+"
+    r"\b(?:(?:has|have|will|can|does|did|is|are)\s+not|hasn'?t|haven'?t|won'?t|can'?t|cannot|doesn'?t|didn'?t|isn'?t|aren'?t|never|no)\s+"
     r"(?:stop(?:ped|ping)?|quit|let\s+up|deja\s+de|para\s+de)\b",
     re.IGNORECASE,
 )
@@ -325,11 +325,11 @@ def _normalise_dose(low: str) -> str:
     return re.sub(r"(?<=\d)(mg|g|oz)\s*x\s*(?=\d)", r"\1 x ", low)
 
 
-def parse_sizes(low: str) -> Dose | None:
+def parse_sizes(low: str, primary_toxin: str | None = None) -> Dose | None:
     """Read weighed amounts and strengths. ``None`` when the caller named no weight or strength at all."""
     low = _normalise_dose(low)
     items: list[tuple[float | None, str | None, float, str]] = []  # (count, item unit, size, size unit)
-    totals: list[tuple[float, str]] = []
+    totals: list[tuple[float, str, int, int]] = []
     for m in MASS_RE.finditer(low):
         value, unit = float(m.group("n")), _MASS_UNIT[m.group("u")]
         before, after = low[:m.start()], low[m.end():]
@@ -347,7 +347,7 @@ def parse_sizes(low: str) -> Dose | None:
                                    for a in AMOUNT_RE.finditer(after)))
         if TOTAL_RE.match(after) or not (head or tail or SIZE_IS_RE.search(before) or OF_THEM_RE.match(after)
                                          or (counted_tablets and not TOTAL_WORDS_RE.search(low))):
-            totals.append((value, unit))
+            totals.append((value, unit, m.start(), m.end()))
             continue
         count = _qty(head.group("qty")) if head else None
         noun = _noun_unit(tail) or (_noun_unit(head) if head and "n_tablet" in head.re.groupindex else None)
@@ -355,6 +355,15 @@ def parse_sizes(low: str) -> Dose | None:
     if not items:
         if not totals:
             return None
+        if len(totals) > 1:
+            if primary_toxin:
+                aliases = [a for a, k in tx.TOXIN_ALIASES if k == primary_toxin and a in low]
+                positions = [low.find(a) for a in aliases if low.find(a) >= 0]
+                if positions:
+                    best = min(totals, key=lambda t: min(min(abs(t[2] - pos), abs(t[3] - pos)) for pos in positions))
+                    return Dose(amount=best[0], unit=best[1])
+            best = max(totals, key=lambda t: t[0] * tx._GRAMS[t[1]])
+            return Dose(amount=best[0], unit=best[1])
         return Dose(amount=totals[0][0], unit=totals[0][1])
     counted = [i for i in items if i[0] is not None]
     if len({(i[2], i[3]) for i in counted}) > 1 and len({i[3] for i in counted}) == 1:
@@ -436,8 +445,9 @@ def parse_utterance(text: str) -> Parsed:
     elif CAT_RE.search(low):
         p.species = "cat"
 
-    wm = WEIGHT_RE.search(low)
-    if wm:
+    weights = [m for m in WEIGHT_RE.finditer(low) if not _negated(low, m.start())]
+    if weights:
+        wm = weights[-1]
         n = float(wm.group("n"))
         unit = wm.group("u")
         p.weight_kg = tx.lb_to_kg(n) if unit.startswith(("lb", "pound", "libra")) else round(n, 2)
@@ -450,7 +460,7 @@ def parse_utterance(text: str) -> Parsed:
     p.toxin = tx.primary_toxin(p.plants, p.other, p.species)
 
     low = _state_strengths(re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", low))  # "1,500 mg", "three 800 ibuprofens"
-    weighed = None if tx.is_plant(p.toxin) else parse_sizes(low)
+    weighed = None if tx.is_plant(p.toxin) else parse_sizes(low, primary_toxin=p.toxin)
     amounts = [
         (_qty(am.group("qty")), next(k[2:] for k, v in am.groupdict().items() if k.startswith("u_") and v))
         for am in AMOUNT_RE.finditer(low)
@@ -973,6 +983,9 @@ class MockTriageEngine(BaseEngine):
         low = text.lower()
         if any(not _negated(low, m.start()) for m in tx.FLAME_LILY_RE.finditer(low)):
             return self.lookalike_lily_turn(s, tools)
+        unlisted = next((m for m in UNLISTED_POISON_RE.finditer(low) if not _negated(low, m.start())), None)
+        if unlisted and s.handoff is None:
+            return self.unlisted_poison_turn(s, tools, unlisted.group(0))
 
         sl = s.slots
         def facts() -> tuple:
@@ -1189,14 +1202,19 @@ class MockTriageEngine(BaseEngine):
                         {"milk_chocolate", "baking_chocolate"} and "dark" not in low and "70" not in low)
         if p.other_toxins:
             chocolates = {"milk_chocolate", "dark_chocolate", "baking_chocolate"}
-            if p.correction and len(p.other_toxins) == 1 and not generic_choc:
+            additive = bool(re.search(r"\b(?:also|too|plus|another|more|as\s+well|tambi[eé]n|adem[aá]s)\b", low))
+            if p.correction and len(p.other_toxins) == 1 and not generic_choc and not additive:
                 sl.other_toxins = list(p.other_toxins)
                 sl.other_toxin = p.other_toxins[0]
             else:
                 new_chocs = [k for k in p.other_toxins if k in chocolates and not (k == "dark_chocolate" and generic_choc)]
-                if len(new_chocs) == 1 and sl.other_toxins:
-                    # Refining "milk chocolate" → "70% dark chocolate" on a later turn replaces the earlier chocolate.
-                    sl.other_toxins = [k for k in sl.other_toxins if k not in chocolates]
+                order = {k: i for i, k in enumerate(tx._NON_PLANT_PRIORITY)}
+                if len(new_chocs) == 1 and sl.other_toxins and not additive:
+                    existing_chocs = [k for k in sl.other_toxins if k in chocolates]
+                    # Only replace an earlier chocolate on explicit identification/correction OR when upgrading risk.
+                    upgrading = existing_chocs and order.get(new_chocs[0], 99) < min(order.get(c, 99) for c in existing_chocs)
+                    if p.correction or IDENTIFY_RE.search(low) or upgrading:
+                        sl.other_toxins = [k for k in sl.other_toxins if k not in chocolates]
                 for k in p.other_toxins:
                     if k == "dark_chocolate" and generic_choc:
                         continue
@@ -1204,7 +1222,6 @@ class MockTriageEngine(BaseEngine):
                         sl.other_toxins.append(k)
                 if p.other and not generic_choc:
                     # Keep highest clinical risk non-plant toxin as primary.
-                    order = {k: i for i, k in enumerate(tx._NON_PLANT_PRIORITY)}
                     sl.other_toxins.sort(key=lambda k: order.get(k, len(order)))
                     sl.other_toxin = sl.other_toxins[0]
         elif p.other and not generic_choc:
@@ -1735,7 +1752,9 @@ Rules:
   gums, a bottle of painkillers, or any true-lily exposure in a cat, call escalate_er_vet_handoff at once, without first
   asking for weight or amount, and tell the caller you are connecting them to the on-call emergency vet.
 - For tablets, pass the number of tablets as amount and the strength of each as strength_mg. Never multiply yourself.
-- Never say a bay, bed or appointment is reserved. Name only clinics returned by find_nearest_er_clinics. If its
+- Never say a bay, bed or appointment is reserved. NEVER promise that an on-call vet will call the owner back
+  (e.g. within 30 minutes); for non-ER cases tell the owner to call their regular vet today or ASPCA Animal Poison
+  Control at 888-426-4435. Name only clinics returned by find_nearest_er_clinics. If its
   directory is "demo", say they are a simulated demo directory. If it is "none", send the caller to their nearest
   24-hour emergency animal hospital and give ASPCA Animal Poison Control, 888-426-4435.
 - Speak in short plain sentences for text-to-speech. No markdown, lists, or emoji. Under 90 words.
@@ -1761,6 +1780,28 @@ def _state_for_llm(s: CallSession) -> str:
     }, default=str)
 
 
+_UNSCHEDULED_CALLBACK_RE = re.compile(
+    r"[^.!?]*\b(?:(?:on[- ]call\s+)?vet(?:erinarian)?\s+(?:should|will|is going to)\s+call\s+you\s+back|"
+    r"call\s+you\s+back\s+within\s+\d+\s+minutes?|"
+    r"veterinario\s+de\s+guardia\s+le\s+llamar[aá]\s+en\s+\d+\s+minutos?|"
+    r"le\s+llamar[aá]\s+(?:de\s+vuelta\s+)?en\s+\d+\s+minutos?)[^.!?]*[.!?]?",
+    re.IGNORECASE,
+)
+
+
+def _scrub_unscheduled_callback_promise(text: str, es: bool) -> str:
+    """Never let an optional LLM promise an unscheduled vet callback (e.g. 'within 30 minutes')."""
+    if not text or not _UNSCHEDULED_CALLBACK_RE.search(text):
+        return text
+    replacement = (
+        "Llame hoy a su veterinario habitual o al Control de Envenenamiento Animal ASPCA al 888-426-4435."
+        if es else
+        "Call your regular veterinarian today or ASPCA Animal Poison Control at 888-426-4435."
+    )
+    cleaned = _UNSCHEDULED_CALLBACK_RE.sub(lambda _: " " + replacement, text)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 class _ModelEngine(MockTriageEngine):
     max_rounds = 6
 
@@ -1776,8 +1817,10 @@ class _ModelEngine(MockTriageEngine):
 
     def respond(self, s: CallSession, text: str, tools: ToolRunner, switched: bool = False) -> AgentTurn:
         p = parse_utterance(text)
-        # Never wait on a model for a life-threatening sign, and never let one multiply tablet strengths.
-        if (s.handoff is None and (p.symptoms & tx.CRITICAL_SIGNS or p.bulk)) or p.size is not None:
+        low = text.lower()
+        unlisted = any(not _negated(low, m.start()) for m in UNLISTED_POISON_RE.finditer(low))
+        # Never wait on a model for a life-threatening sign, unlisted poison, or tablet strength multiplication.
+        if (s.handoff is None and (p.symptoms & tx.CRITICAL_SIGNS or p.bulk or unlisted)) or p.size is not None:
             return super().respond(s, text, tools, switched)
         handoff_before, owed = s.handoff, s.transfer_pending
         try:
@@ -1785,8 +1828,9 @@ class _ModelEngine(MockTriageEngine):
         except Exception as exc:  # degrade gracefully, never drop the caller
             log.warning("%s engine failed, using deterministic fallback: %s", self.name, exc)
             return super().respond(s, text, tools, switched)
+        reply = _scrub_unscheduled_callback_promise(reply.strip(), s.is_spanish)
         turn = AgentTurn()
-        turn.say(reply.strip() or ("Un momento, por favor." if s.is_spanish else "One moment, please."))
+        turn.say(reply or ("Un momento, por favor." if s.is_spanish else "One moment, please."))
         if owed and s.transfer_pending and s.handoff is handoff_before:
             # The model didn't transfer a feline lily case on the caller's second turn: the code does.
             turn.actions.extend(self.complete_transfer(s, tools).actions)

@@ -32,8 +32,8 @@ before any question about weight or amount.
   `<Number url="/twilio/vet-whisper">`: the on-call vet hears the current revision's SBAR inside
   `<Gather numDigits="1">`. **1** bridges the owner; anything else, silence or a voicemail box does not. A connected owner
   is thanked, and only an unconnected one hears that no vet picked up. The console shows
-  `Bridging (Whispering Rev 2 to Vet)` → `Vet Pressed 1 · Accepted & Connected`, and the journey's handoff step stays
-  unchecked until then.
+  `Bridging (Whispering Rev 2 to Vet)` → `Vet Pressed 1 · Bridging to Owner` → `Transfer completed · bridge confirmed`,
+  and the journey's handoff step checks off only after bridge confirmation (`DialBridged=true`).
 - **Red flags never wait for a dose.** *"My dog ate dark chocolate and is having a seizure"* transfers at once instead of
   asking for a weight. Negated and hypothetical mentions (*"can chocolate cause seizures?"*) don't trigger it.
 - **Count × strength.** *"Three 800 mg ibuprofen tablets"* for a 10 kg dog is `240 mg/kg` (critical), not `80 mg/kg`.
@@ -299,7 +299,7 @@ Five wrong PINs lock entry for 60 s (per caller number on real calls). Unverifie
 ## Tests
 
 ```bash
-.venv/bin/pytest -q                                        # 366 backend tests
+.venv/bin/pytest -q                                        # 378 backend tests
 cd web && npm run typecheck && npm test && npm run build   # 243 Vitest tests
 .venv/bin/python scripts/capture_screenshots.py            # 1280×800 headless Chrome: replays, transfer, live watch, exports
 ```

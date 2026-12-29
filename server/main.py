@@ -279,7 +279,13 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
             else:  # nothing will ring: the owner hears the fallback, so the console must not keep "Bridging"
                 transfer.dial_finished(sess, "failed", "false", clock())
             await hub.publish(sess)
-        return xml(handoff_twiml(settings, http, handoff, case, token))
+        relay_failed = bool(
+            params.get("ErrorCode")
+            or params.get("ErrorMessage")
+            or str(params.get("SessionStatus", "")).lower() in {"failed", "error"}
+        )
+        lang = (sess.language if sess else (case or {}).get("language")) or "en-US"
+        return xml(handoff_twiml(settings, http, handoff, case, token, relay_failed=relay_failed, language=lang))
 
     def stored_case(case_id: str) -> dict | None:
         row = db.get_case(case_id) if re.fullmatch(r"PAW-\d{1,8}", case_id) else None

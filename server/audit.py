@@ -44,9 +44,9 @@ _WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|cero|uno|dos|t
 
 
 def _spoken_pin(keyword: str, edge: str) -> re.Pattern[str]:
-    digits = rf"(?:\d{_SEP}){{3}}\d"
-    words = rf"(?:{edge}{_WORD}{edge}[\s,-]*){{4,}}"
-    return re.compile(rf"({keyword}[^0-9.?!]{{0,20}}?)({digits}|{words})", re.IGNORECASE)
+    digits = rf"(?:\d{_SEP}){{1,3}}\d"
+    words = rf"(?:{edge}{_WORD}{edge}[\s,-]*){{2,}}"
+    return re.compile(rf"({keyword}[^0-9.?!]{{0,28}}?)({digits}|{words})", re.IGNORECASE)
 
 
 # E.164, plus the spaced, dashed and bracketed forms a caller says or types, each as (guard, number, guard).
@@ -85,9 +85,16 @@ ADDRESS_RE = re.compile(
     r"|\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b"
 )
 NAME_INTRO_RE = re.compile(
-    r"(?i:\b(?:my name is|my name's|me llamo|mi nombre es))\s+([^\W\d_][\w'’-]+(?:\s+[A-ZÀ-Þ][\w'’-]+){0,2})"
-    r"|(?i:\b(?:this is|i'?m|i am|call me|soy))\s+([A-ZÀ-Þ][\w'’-]+\s+[A-ZÀ-Þ][\w'’-]+)"
+    r"(?i:\b(?:my name is|my name's|me llamo|mi nombre es))\s+([^\W\d_][\w'’-]+(?:\s+[^\W\d_][\w'’-]+){0,2})"
+    r"|(?i:\b(?:this is|i'?m|i am|call me|soy))\s+([^\W\d_][\w'’-]+\s+[^\W\d_][\w'’-]+)"
 )
+_NON_NAME_WORDS = frozenset({
+    "a", "an", "the", "my", "our", "his", "her", "your", "their", "dog", "cat", "puppy", "kitten", "pet", "vet",
+    "not", "no", "very", "really", "so", "too", "just", "only", "still", "here", "there", "now", "about", "from",
+    "for", "with", "at", "in", "on", "to", "calling", "worried", "scared", "panic", "panicking", "freaking",
+    "unsure", "sure", "fine", "okay", "ok", "sorry", "emergency", "urgent", "seizing", "shaking", "vomiting",
+    "going", "heading", "driving", "taking", "un", "una", "el", "la", "mi", "su", "perro", "gato", "muy", "estoy",
+})
 
 
 def _iso(at: float) -> str:
@@ -138,22 +145,24 @@ def _mask(text: str, pins: set[str], glued: bool, names: list[re.Pattern[str]], 
     text = EMAIL_RE.sub(f"{MASK}@{MASK}", text)
     text = _mask_addresses(text, public)
     # Phones first: a PIN pass could otherwise break a number apart and leave the rest of it in the file.
-    # Preserve public emergency hotlines (e.g. ASPCA Animal Poison Control 888-426-4435).
+    # Preserve public emergency hotlines (e.g. ASPCA Animal Poison Control 888-426-4435) through EVERY redaction pass
+    # (including tried PINs like 4435!).
     hotlines: list[str] = []
     for num in PUBLIC_HOTLINES:
         if num in text:
             text = text.replace(num, chr(0xE100 + len(hotlines)))
             hotlines.append(num)
     text = (GLUED_PHONE_RE if glued else PHONE_RE).sub(lambda m: f"{MASK} {m.group()[-4:]}", text)
-    for i, num in enumerate(hotlines):
-        text = text.replace(chr(0xE100 + i), num)
     text = (GLUED_SPOKEN_PIN_RE if glued else SPOKEN_PIN_RE).sub(lambda m: m.group(1) + MASK, text)
     for pin in pins:
         digits = _SEP.join(pin)
         text = re.sub(digits if glued else rf"(?<![0-9A-Za-z]){digits}(?![0-9A-Za-z])", MASK, text)
     for pattern in names:
         text = pattern.sub(MASK, text)
-    return text if glued else ACCOUNT_RE.sub(MASK, text)
+    text = text if glued else ACCOUNT_RE.sub(MASK, text)
+    for i, num in enumerate(hotlines):
+        text = text.replace(chr(0xE100 + i), num)
+    return text
 
 
 def redact(value: Any, pins: set[str], key: str | None = None, *, names: Iterable[str] = (),
@@ -205,7 +214,9 @@ def owner_names(s: CallSession, on_file: Iterable[str] = ()) -> set[str]:
         if entry["role"] == "caller":
             for m in NAME_INTRO_RE.finditer(entry["text"]):
                 if found := (m.group(1) or m.group(2)):
-                    names.add(found)
+                    parts = [w.strip(".,!?;:'\"") for w in found.split()]
+                    if m.group(1) or (len(parts) >= 2 and all(w.lower() not in _NON_NAME_WORDS for w in parts)):
+                        names.add(" ".join(parts))
     return {n for n in names if n}
 
 

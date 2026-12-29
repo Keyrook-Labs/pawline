@@ -388,8 +388,8 @@ async def replay(cdp: CDP, app_url: str, name: str) -> dict:
                     "document.querySelector('[data-tab=handoff]')?.getAttribute('aria-selected') === 'true'", DEMO_LIMIT_S)
     await cdp.pump(0.3)
     out["bridging"] = await capture(cdp, TMP / f"{name}-bridging.png")
-    # The replay's last step: the simulated vet presses 1. Only now is the handoff done.
-    await cdp.until("!!document.querySelector('[data-step=handoff].step-done')", DEMO_LIMIT_S)
+    # The replay's last step: the simulated vet presses 1 (accepted, awaiting bridge confirmation).
+    await cdp.until("!!document.querySelector('.transfer-bar[data-status=vet_accepted]')", DEMO_LIMIT_S)
     await cdp.pump(0.8)
     out["accepted"] = await capture(cdp, TMP / f"{name}-accepted.png")
     for tab in (*TAB_IDS, "care"):
@@ -526,13 +526,13 @@ def transfer_problems(report: dict) -> list[str]:
     """Nothing is checked off before the vet accepts, and a phone caller never sees or hears a demo clinic."""
     bad = []
     checks = [(f"{c}/bridging", report[c]["bridging"], "current", "Bridging (Whispering Rev 2 to Vet)") for c in CASES]
-    checks += [(f"{c}/accepted", report[c]["accepted"], "done", "Vet Pressed 1 · Accepted & Connected") for c in CASES]
+    checks += [(f"{c}/accepted", report[c]["accepted"], "current", "Vet Pressed 1 · Bridging to Owner") for c in CASES]
     checks += [
         ("watch/bridging", report["watch"]["bridging"], "current", "Bridging (Whispering Rev 2 to Vet)"),
-        ("watch/accepted", report["watch"]["accepted"], "done", "Vet Pressed 1 · Accepted & Connected"),
-        ("watch/completed", report["watch"]["completed"], "done", "Transfer completed · vet spoke with owner"),
+        ("watch/accepted", report["watch"]["accepted"], "current", "Vet Pressed 1 · Bridging to Owner"),
+        ("watch/completed", report["watch"]["completed"], "done", "Transfer completed · bridge confirmed"),
         ("redFlag/bridging", report["redFlag"]["bridging"], "current", "Bridging (Whispering red flag to Vet)"),
-        ("redFlag/accepted", report["redFlag"]["accepted"], "done", "Vet Pressed 1 · Accepted & Connected"),
+        ("redFlag/accepted", report["redFlag"]["accepted"], "current", "Vet Pressed 1 · Bridging to Owner"),
     ]
     for name, probe, state, label in checks:
         if handoff_step(probe) != state or probe["transfer"] != label:

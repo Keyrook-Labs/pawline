@@ -91,10 +91,23 @@ def fallback_text(case: dict | None, spanish: bool) -> str:
 
 
 def handoff_twiml(
-    settings: Settings, base_http: str, handoff: dict | None, case: dict | None = None, token: str | None = None
+    settings: Settings, base_http: str, handoff: dict | None, case: dict | None = None, token: str | None = None,
+    *, relay_failed: bool = False, language: str = "en-US",
 ) -> str:
     """Twilio calls <Connect action> after ConversationRelay ends; HandoffData carries our payload."""
     if not handoff or handoff.get("reason") != "er_vet_handoff":
+        if relay_failed:
+            spanish = str(language).lower().startswith("es")
+            apcc = clinics_dir.APCC_PHONE
+            msg = (
+                f"Lo siento, nuestra línea automatizada tuvo un problema técnico. Si su mascota tiene una emergencia, "
+                f"vaya ahora al hospital veterinario de urgencias 24 horas más cercano o llame a ASPCA Control de "
+                f"Envenenamientos al {apcc}."
+                if spanish else
+                f"I'm sorry, our automated line hit a technical issue. If your pet is having an emergency, go straight "
+                f"to your nearest 24 hour emergency animal hospital or call ASPCA Animal Poison Control at {apcc}."
+            )
+            return f"{HEADER}<Response>{_say(settings, msg, spanish)}<Hangup/></Response>"
         return f"{HEADER}<Response><Hangup/></Response>"
     spanish = str(handoff.get("language", "en-US")).lower().startswith("es")
     intro = ("Le conecto ahora con el veterinario de urgencias de guardia. No cuelgue." if spanish else

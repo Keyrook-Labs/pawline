@@ -674,9 +674,17 @@ def build_whisper(case: dict | None, language: str = "en-US", reason: str | None
     toxin = case.get("toxin")
     weight = "weight not reported" if case.get("weightKg") is None else f"{case['weightKg']:g} kilogram"
     patient = f"{case['species']}, {weight}" if case.get("weightKg") is None else f"{weight} {case['species']}"
-    tier = f"{_TIER_WORDS.get(case['tier'], case['tier'])} tier"
+    live_signs = sorted(
+        set((session.red_flag or {}).get("signs") or []) | (session.slots.symptoms & tx.CRITICAL_SIGNS)
+    ) if session else []
+    if live_signs and case.get("tier") != "CRITICAL_ER":
+        tier = "critical red-flag escalation"
+    else:
+        tier = f"{_TIER_WORDS.get(case['tier'], case['tier'])} tier"
     dose = "" if case.get("doseMgKg") is None else f"{case['doseMgKg']:g} milligrams per kilogram {case['toxinName']}, "
     parts = [f"Pawline urgent triage handoff, revision {case['revision']}: {patient}, {dose}{tier}."]
+    if live_signs and case.get("tier") != "CRITICAL_ER":
+        parts.append(f"Active red-flag signs: {', '.join(live_signs)}. Disregard earlier lower tier.")
     if not dose:  # any exposure counts: name it instead of a number
         name = case["toxinName"]
         parts.append(f"{name[0].upper()}{name[1:]} exposure: {case['amount']}, dose independent.")

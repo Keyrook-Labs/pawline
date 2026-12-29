@@ -42,7 +42,7 @@ describe("press-1 transfer states", () => {
     expect(["bridging", "vet_accepted", "connected", "completed", "no_answer"].map((status) => lineDot({ status }))).toEqual([
       "connecting", "connecting", "live", "ended", "handoff",
     ]);
-    expect(lineText(withStatus("vet_accepted"))).toBe("Vet accepted · bridging");
+    expect(lineText(withStatus("vet_accepted"))).toBe("Vet bridging");
     expect(transferPhase("vet_accepted")).toBe("accepted");
     expect(transferPhase("completed")).toBe("connected");
     expect(transferPhase("vet_declined")).toBe("failed");

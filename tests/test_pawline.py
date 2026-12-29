@@ -2597,3 +2597,88 @@ def test_unverified_caller_name_redacted_in_audit_and_live_feed_masked_without_k
     assert snap["sessionId"] == f"••••{PHONE_SID[-4:]}"
     # Masked sessionId can still download the redacted audit log!
     assert vet_client.get(f"/api/sessions/{snap['sessionId']}/audit").status_code == 200
+
+
+# =============================================================== v2.6.2 deep adversarial closures
+
+def test_uncontracted_has_not_stopped_seizing_and_stale_whisper_override(tmp_path, clock):
+    # "has not stopped seizing" (uncontracted!) must never fall back to SAFE_MONITOR.
+    s1, turn1 = engine_case(tmp_path, clock, "My 30 kg dog ate one square of milk chocolate and has not stopped seizing")
+    assert turn1.ends and s1.handoff is not None
+    assert "seizure" in s1.slots.symptoms
+
+    # Prior SAFE_MONITOR case followed by seizure + rejected weight (200 kg) must override stale whisper!
+    s2, turn2 = engine_case(
+        tmp_path, clock,
+        "My 30 kg dog ate one square of milk chocolate",
+        "Wait, he is 200 kg and is having a seizure right now",
+    )
+    assert turn2.ends and s2.handoff is not None
+    whisper = s2.handoff["whisper"].lower()
+    assert "seizure" in whisper and "monitor at home" not in whisper
+
+
+def test_rat_poison_escalates_without_weight_and_when_mixed_with_chocolate(tmp_path, clock):
+    s1, turn1 = engine_case(tmp_path, clock, "My dog ate rat poison")
+    assert turn1.ends and s1.handoff is not None
+    assert "weigh" not in turn1.text.lower()
+
+    s2, turn2 = engine_case(tmp_path, clock, "My 30 kg dog ate one square of milk chocolate and rat poison")
+    assert turn2.ends and s2.handoff is not None
+    assert "monitor" not in turn2.text.lower()
+
+
+def test_mixed_mass_totals_additive_chocolate_and_last_stated_weight(tmp_path, clock):
+    # "1 gram of milk chocolate and 2400 mg of ibuprofen" => 240 mg/kg CRITICAL_ER (not 100 mg/kg!).
+    s1, turn1 = engine_case(tmp_path, clock, "My 10 kg dog ate 1 gram of milk chocolate and 2400 mg of ibuprofen")
+    assert s1.case is not None
+    assert s1.case["toxin"] == "ibuprofen" and s1.case["doseMgKg"] == 240.0 and s1.case["tier"] == "CRITICAL_ER"
+    assert turn1.ends
+
+    # Second additive milk chocolate on next turn must not erase earlier baking chocolate into SAFE_MONITOR.
+    s2, _ = engine_case(
+        tmp_path, clock,
+        "My 20 kg dog ate 2 squares of baking chocolate",
+        "He also ate one square of milk chocolate",
+    )
+    assert s2.case is not None and s2.case["tier"] != "SAFE_MONITOR"
+
+    # Last stated weight wins: "18 kg on the chart but actually 4 kg now".
+    s3, _ = engine_case(tmp_path, clock, "My dog is 18 kg on the chart but actually 4 kg now and ate four 200 mg ibuprofen tablets")
+    assert s3.case is not None and s3.case["weightKg"] == 4.0 and s3.case["doseMgKg"] == 200.0
+
+
+def test_relay_failure_speaks_emergency_failover_and_late_press_1_never_reopens_canceled(vet_client):
+    # Mock Twilio ConversationRelay ASR/session failure without HandoffData speaks failover + ASPCA hotline.
+    x = vet_client.post("/twiml/handoff", data={"CallSid": PHONE_SID, "SessionStatus": "failed", "ErrorCode": "64001"}).text
+    assert "<Say " in x and "888-426-4435" in x and "nearest 24 hour emergency animal hospital" in x
+
+    # Late press-1 after canceled transfer must NOT reopen vet_accepted.
+    call = transferred_call(vet_client)
+    vet_client.post(call["dial"], data={"DialCallStatus": "canceled", "DialBridged": "false"})
+    assert status_of(vet_client) == "canceled"
+    late = vet_presses(vet_client, call, "1")
+    assert "<Hangup/>" in late
+    assert status_of(vet_client) == "canceled"
+
+
+def test_lowercase_self_intro_partial_spoken_pin_and_hotline_preserved_against_4435_pin(vet_client):
+    phone_call(
+        vet_client,
+        "hi, this is jane doe. my pin starts with 2 4 0. my 10 kg dog ate one bar of 70% dark chocolate",
+        pin="4435",
+    )
+    raw_audit = vet_client.get(f"/api/sessions/{PHONE_SID}/audit").text
+    snap_raw = json.dumps(vet_client.get(f"/api/sessions/{PHONE_SID}").json())
+    for raw in (raw_audit, snap_raw):
+        assert not re.search(r"\b(?:jane|doe)\b", raw, re.IGNORECASE)
+        assert "2 4 0" not in raw
+        assert "888-426-4435" in raw
+
+
+def test_model_output_unscheduled_callback_promise_is_scrubbed():
+    from server.llm import _scrub_unscheduled_callback_promise
+    hallucinated = "That is in the mild GI range. An on-call vet should call you back within 30 minutes. Watch closely."
+    cleaned = _scrub_unscheduled_callback_promise(hallucinated, es=False)
+    assert "30 minutes" not in cleaned and "888-426-4435" in cleaned
+    assert "Watch closely." in cleaned

@@ -54,6 +54,8 @@ def vet_digits(session: CallSession, digits: str, revision: int | None, now: flo
         return digits == "1"
     if handoff["status"] in CONNECTED:  # a retried webhook never un-accepts
         return True
+    if handoff["status"] in FAILED:  # a late press-1 never reopens a failed/canceled transfer
+        return False
     if digits != "1":
         _set(session, "vet_declined" if digits else "no_answer", now)
         return False
