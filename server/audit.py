@@ -9,6 +9,8 @@ cannot split a number or a key past the patterns.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import unicodedata
 from datetime import datetime, timezone
@@ -362,4 +364,28 @@ def build_audit(s: CallSession, engine: str, now: float, owners: Iterable[str] =
     public |= {r["data"].get("erClinicAddress") for r in s.revisions if r["data"].get("erClinicAddress")}
     setup_ids = [f["data"].get(k) for f in frames if f["data"].get("type") == "setup" for k in ("callSid", "sessionId")]
     ids = [s.session_id, *(str(i) for i in setup_ids if i)]
-    return redact(export, entered_pins(s), names=owner_names(s, owners), public=public, ids=ids, gemini_key=gemini_key)
+    redacted = redact(export, entered_pins(s), names=owner_names(s, owners), public=public, ids=ids, gemini_key=gemini_key)
+    return seal_audit(redacted)
+
+
+def _canonical_audit_bytes(document: dict) -> bytes:
+    payload = {k: v for k, v in document.items() if k != "integrity"}
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def seal_audit(document: dict) -> dict:
+    """Attach a canonical SHA-256 tamper-evident integrity digest to a redacted audit export."""
+    digest = hashlib.sha256(_canonical_audit_bytes(document)).hexdigest()
+    return {**document, "integrity": {"algorithm": "SHA-256", "canonicalSha256": digest}}
+
+
+def verify_audit_integrity(document: dict) -> bool:
+    """Return True iff the audit document matches its canonical SHA-256 digest."""
+    integrity = document.get("integrity")
+    if not isinstance(integrity, dict) or integrity.get("algorithm") != "SHA-256":
+        return False
+    expected = integrity.get("canonicalSha256")
+    if not isinstance(expected, str) or len(expected) != 64:
+        return False
+    actual = hashlib.sha256(_canonical_audit_bytes(document)).hexdigest()
+    return actual == expected
