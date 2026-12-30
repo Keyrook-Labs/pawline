@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { auditFilenameFromHeader, auditLogUrl, downloadAuditLog } from "./auditExport";
+import { canonicalAuditJson, sha256Hex } from "./auditSeal";
 
 describe("protocol inspector audit log export", () => {
   it("builds the session audit URL safely", () => {
@@ -41,18 +42,26 @@ describe("protocol inspector audit log export", () => {
     expect(res).toEqual({ ok: false, error: "401: console API key required" });
   });
 
-  it("extracts the canonical SHA-256 integrity seal when present", async () => {
-    const sha = "a".repeat(64);
-    const fakeFetch = (async () =>
-      new Response(
-        JSON.stringify({
-          schema: "pawline.audit/v1",
-          integrity: { algorithm: "SHA-256", canonicalSha256: sha },
-        }),
-        { status: 200, headers: { "Content-Disposition": 'attachment; filename="pawline-audit-SEAL.json"' } },
-      )) as typeof fetch;
-    const res = await downloadAuditLog("SIM-seal", "", fakeFetch);
-    expect(res.ok).toBe(true);
-    expect(res.sha256).toBe(sha);
+  it("verifies a genuine WebCrypto SHA-256 seal (preserving Python 0.0 floats) and flags 1-byte tamper", async () => {
+    const rawPayload = '{"schema":"pawline.audit/v1","latencyMs":0.0,"tier":"CRITICAL_ER"}';
+    const sha = await sha256Hex(canonicalAuditJson(rawPayload));
+    const sealed = `{"schema":"pawline.audit/v1","latencyMs":0.0,"tier":"CRITICAL_ER","integrity":{"algorithm":"SHA-256","canonicalSha256":"${sha}"}}`;
+    const okRes = await downloadAuditLog(
+      "SIM-seal",
+      "",
+      (async () => new Response(sealed, { status: 200, headers: { "Content-Disposition": 'attachment; filename="pawline-audit-SEAL.json"' } })) as typeof fetch,
+    );
+    expect(okRes.ok).toBe(true);
+    expect(okRes.sha256).toBe(sha);
+    expect(okRes.sealVerified).toBe(true);
+
+    const tampered = sealed.replace("CRITICAL_ER", "SAFE_MONITOR");
+    const badRes = await downloadAuditLog(
+      "SIM-tamper",
+      "",
+      (async () => new Response(tampered, { status: 200 })) as typeof fetch,
+    );
+    expect(badRes.ok).toBe(true);
+    expect(badRes.sealVerified).toBe(false);
   });
 });

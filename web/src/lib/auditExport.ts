@@ -3,6 +3,7 @@
  * Redaction happens server-side in `server/audit.py`; `scrubExport` checks SIDs and owner names once more here.
  */
 import { scrubExport } from "./redact";
+import { verifyAuditSeal } from "./auditSeal";
 
 export function auditLogUrl(sessionId: string): string {
   return `/api/sessions/${encodeURIComponent(sessionId)}/audit`;
@@ -20,6 +21,7 @@ export interface AuditDownloadResult {
   filename?: string;
   bytes?: number;
   sha256?: string;
+  sealVerified?: boolean;
   error?: string;
 }
 
@@ -47,7 +49,7 @@ export async function downloadAuditLog(
     return { ok: false, error: `${res.status}: ${String((body as { detail?: string }).detail ?? "export failed")}` };
   }
   const text = scrubExport(await res.text(), owners);
-  const sha256 = extractAuditSha256(text);
+  const seal = await verifyAuditSeal(text);
   const filename = auditFilenameFromHeader(res.headers.get("content-disposition"), sessionId);
   if (typeof document !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
     const blob = new Blob([text], { type: "application/json" });
@@ -60,5 +62,10 @@ export async function downloadAuditLog(
     a.remove();
     URL.revokeObjectURL(href);
   }
-  return { ok: true, filename, bytes: text.length, ...(sha256 ? { sha256 } : {}) };
+  return {
+    ok: true,
+    filename,
+    bytes: text.length,
+    ...(seal.sha256 ? { sha256: seal.sha256, sealVerified: seal.status === "verified" } : {}),
+  };
 }
