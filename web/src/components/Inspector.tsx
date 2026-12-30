@@ -1,6 +1,18 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { downloadAuditLog } from "../lib/auditExport";
 import type { Frame } from "../lib/types";
+
+export interface PreflightSnapshot {
+  version: string;
+  status: "ready" | "demo" | "degraded" | string;
+  webhookSignature: string;
+  conversationRelay: { path: string; status: string; simulator: string };
+  voiceSdk: string;
+  llm: { requested: string; active: string; status: string };
+  sqlite: { write: string };
+  sms: string;
+  erTransfer: string;
+}
 
 interface Props {
   open: boolean;
@@ -19,6 +31,10 @@ interface Props {
   onSimulateGlitch?: () => void;
   canNudge?: boolean;
   onTestSilenceNudge?: () => void;
+  canPartial?: boolean;
+  onTestPartialCaption?: () => void;
+  partialPrompt?: string | null;
+  initialPreflight?: PreflightSnapshot | null;
 }
 
 export function frameSummary(f: Frame): string {
@@ -51,6 +67,24 @@ export function Inspector(p: Props) {
   const [to, setTo] = useState("");
   const [dialMsg, setDialMsg] = useState<string | null>(null);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const [preflight, setPreflight] = useState<PreflightSnapshot | null>(p.initialPreflight ?? null);
+  const [preflightBusy, setPreflightBusy] = useState(false);
+
+  const loadPreflight = useCallback(async () => {
+    setPreflightBusy(true);
+    try {
+      const r = await fetch("/api/preflight", { cache: "no-store" });
+      if (r.ok) setPreflight((await r.json()) as PreflightSnapshot);
+    } catch {
+      /* offline or test environment without server */
+    } finally {
+      setPreflightBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (p.open && !p.initialPreflight) void loadPreflight();
+  }, [p.open, p.initialPreflight, loadPreflight]);
   const exportAudit = async () => {
     if (!p.sessionId) return;
     setExportMsg("Exporting…");
@@ -88,6 +122,39 @@ export function Inspector(p: Props) {
           Close
         </button>
       </header>
+      <div className="drawer-section" id="preflight-card" aria-label="Twilio live preflight readiness">
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+          <div className="k" style={{ margin: 0 }}>Twilio preflight (/api/preflight)</div>
+          <div className="row" style={{ gap: "6px", alignItems: "center" }}>
+            {preflight && (
+              <span className={`preflight-pill is-${preflight.status}`}>
+                {preflight.status === "ready" ? "LIVE READY" : preflight.status === "degraded" ? "DEGRADED" : "DEMO MODE"}
+              </span>
+            )}
+            <button className="btn btn-soft" id="preflight-refresh" onClick={() => void loadPreflight()} disabled={preflightBusy}>
+              {preflightBusy ? "Checking…" : "Re-check"}
+            </button>
+          </div>
+        </div>
+        {preflight ? (
+          <ul className="preflight-grid mono">
+            <li className={preflight.webhookSignature === "enforced" ? "is-ok" : "is-warn"}>HMAC · {preflight.webhookSignature}</li>
+            <li className={preflight.conversationRelay?.status === "registered" ? "is-ok" : "is-bad"}>WSS · {preflight.conversationRelay?.path}</li>
+            <li className={preflight.sqlite?.write === "ok" ? "is-ok" : "is-bad"}>SQLite WAL · {preflight.sqlite?.write}</li>
+            <li className={preflight.llm?.status === "configured" ? "is-ok" : "is-warn"}>LLM · {preflight.llm?.active} ({preflight.llm?.status})</li>
+            <li className={preflight.voiceSdk === "configured" ? "is-ok" : "is-warn"}>Voice SDK · {preflight.voiceSdk}</li>
+            <li className={preflight.sms === "configured" ? "is-ok" : "is-warn"}>SMS {preflight.sms} · ER {preflight.erTransfer}</li>
+          </ul>
+        ) : (
+          <ul className="caps">
+            <li>LLM · {String(p.health?.llm ?? "?")}</li>
+            <li>Signature validation · {tw.signatureValidation ? "on" : "off"}</li>
+            <li>Twilio SMS · {tw.sms ? "configured" : "preview only"}</li>
+            <li>Voice SDK · {tw.voiceSdk ? "configured" : "not configured"}</li>
+            <li>ER DVM line · {tw.erVetLine ? "configured" : "not configured"}</li>
+          </ul>
+        )}
+      </div>
       <div className="drawer-section">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
           <div className="k" style={{ margin: 0 }}>ConversationRelay frames</div>
@@ -114,11 +181,27 @@ export function Inspector(p: Props) {
                 Test Silence Nudge
               </button>
             )}
+            {p.onTestPartialCaption && (
+              <button
+                className="btn btn-soft"
+                id="sim-partial-caption"
+                onClick={p.onTestPartialCaption}
+                disabled={!p.canPartial}
+                title="Send a redacted ConversationRelay partial prompt (last: false) containing synthetic PIN & phone digits"
+              >
+                Test Live Caption
+              </button>
+            )}
             <button className="btn btn-soft" onClick={exportAudit} disabled={!p.sessionId}>
               Export Audit Log (.json)
             </button>
           </div>
         </div>
+        {p.partialPrompt && (
+          <p className="inspector-partial" role="status" aria-label="Live redacted caption preview">
+            <strong>Caller speaking…</strong> “{p.partialPrompt}”
+          </p>
+        )}
         {exportMsg && <p className="notice mono">{exportMsg}</p>}
         <ol className="frames mono">
           {p.frames.length === 0 && <li className="muted">No frames yet.</li>}
@@ -169,14 +252,6 @@ export function Inspector(p: Props) {
         {dialMsg && <p className="notice mono">{dialMsg}</p>}
       </div>
       <div className="drawer-section">
-        <div className="k">Deployment</div>
-        <ul className="caps">
-          <li>LLM · {String(p.health?.llm ?? "?")}</li>
-          <li>Signature validation · {tw.signatureValidation ? "on" : "off"}</li>
-          <li>Twilio SMS · {tw.sms ? "configured" : "preview only"}</li>
-          <li>Voice SDK · {tw.voiceSdk ? "configured" : "not configured"}</li>
-          <li>ER DVM line · {tw.erVetLine ? "configured" : "not configured"}</li>
-        </ul>
         <button className="btn btn-soft" onClick={p.onReset} disabled={!p.sessionId}>
           Reset session
         </button>

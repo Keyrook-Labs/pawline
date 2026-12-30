@@ -103,6 +103,10 @@ export class SimRelay {
     this.send({ type: "info", event: "silence_timeout" });
   }
 
+  partialPrompt(voicePrompt: string, lang = "en-US"): void {
+    this.send({ type: "prompt", voicePrompt, lang, last: false });
+  }
+
   close(): void {
     this.ws?.close();
     this.ws = null;

@@ -757,6 +757,14 @@ export default function App() {
         }}
         canNudge={line === "live" && via === "sim" && snap?.status === "active" && !snap.transferPending && !snap.handoff}
         onTestSilenceNudge={() => relay.current?.silenceNudge()}
+        canPartial={line === "live" && via === "sim" && snap?.status === "active"}
+        partialPrompt={snap?.partialPrompt ?? null}
+        onTestPartialCaption={() => {
+          const sample = snap?.language === "es-US"
+            ? "Mi PIN es 2409 y mi teléfono 206-555-0199 — Biscuit comió chocolate negro"
+            : "My clinic PIN is 2409 and callback 206-555-0199 — Biscuit ate dark chocolate";
+          relay.current?.partialPrompt(sample, snap?.language ?? "en-US");
+        }}
       />
       <ToxinGuide
         open={guide}

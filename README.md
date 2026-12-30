@@ -1,7 +1,7 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-**v2.9.0** · Twilio Voice AI Hackathon · Track 1, Wave 14.
+**v2.10.0** · Twilio Voice AI Hackathon · Track 1, Wave 15.
 
 [Open the 30-second judge walkthrough](JUDGE.md).
 
@@ -29,6 +29,13 @@ before any question about weight or amount.
 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
+
+## What's new in v2.10.0
+
+- **Live Twilio Preflight Card (`#preflight-card`) in Protocol Inspector.** Opening **Inspector** fetches [`GET /api/preflight`](http://localhost:8000/api/preflight) live with a 1-click **Re-check** button (`#preflight-refresh`), displaying `LIVE READY` / `DEMO MODE`, Twilio HMAC enforcement, `/ws/relay` WSS registration, SQLite WAL writeability, LLM mode, Voice SDK, SMS, and ER transfer readiness — with zero secrets exposed.
+- **1-Click `Test Live Caption` Redaction Drill (`#sim-partial-caption`).** Inside **Inspector**, trigger an authentic ConversationRelay interim speech frame (`{"type":"prompt","last":false}`) containing synthetic clinic PIN and callback phone digits without needing a microphone: Live Transcript renders the `Caller speaking…` live caption with every sensitive digit scrubbed before broadcast or memory storage.
+
+![Pawline v2.10.0 Protocol Inspector with live Twilio Preflight readiness card and 1-click Test Live Caption redaction drill in Live Transcript](docs/screenshot-preflight-caption-v210.png)
 
 ## What's new in v2.9.0
 

@@ -8,7 +8,7 @@ import { AuditLog, summarizeTool } from "./components/AuditLog";
 import { CaseCard, LatestExchange, latestExchange } from "./components/CaseCard";
 import { ClinicalHero, DoseSpectrum, emesisCallout, heroSummary } from "./components/ClinicalHero";
 import { ErBayMap, MAP_H, MAP_PAD, MAP_W, pinLabel, routePath } from "./components/ErBayMap";
-import { frameSummary } from "./components/Inspector";
+import { Inspector, frameSummary } from "./components/Inspector";
 import { PatientCard } from "./components/PatientCard";
 import { PetPortrait } from "./components/PetPortrait";
 import { SmsHandoff } from "./components/SmsHandoff";
@@ -490,10 +490,43 @@ describe("console helpers", () => {
     expect(summarizeTool(locked)).toBe("locked · retry 60s");
   });
 
-  it("protocol inspector summarizes relay frames", () => {
+  it("protocol inspector summarizes relay frames and renders preflight + live caption drill", () => {
     expect(frameSummary({ dir: "out", at: 0, data: { type: "language", ttsLanguage: "es-US", transcriptionLanguage: "es-US" } })).toBe("tts=es-US stt=es-US");
     expect(frameSummary({ dir: "out", at: 0, data: { type: "end", handoffData: "{}" } })).toContain("/twiml/handoff");
     expect(frameSummary({ dir: "in", at: 0, data: { type: "interrupt", durationUntilInterruptMs: 9300, utteranceUntilInterrupt: "abc" } })).toBe('@9300ms "abc"');
+    expect(frameSummary({ dir: "in", at: 0, data: { type: "prompt", voicePrompt: "my pin", last: false } })).toBe("Interim speech");
+
+    const out = html(createElement(Inspector, {
+      open: true,
+      onClose: noop,
+      frames: [],
+      sessionId: "SIM-PAW-1",
+      consoleKey: "",
+      onConsoleKey: noop,
+      onReset: noop,
+      health: null,
+      canPartial: true,
+      onTestPartialCaption: noop,
+      initialPreflight: {
+        version: "2.10.0",
+        status: "ready",
+        webhookSignature: "enforced",
+        conversationRelay: { path: "/ws/relay", status: "registered", simulator: "disabled" },
+        voiceSdk: "configured",
+        llm: { requested: "openai", active: "openai", status: "configured" },
+        sqlite: { write: "ok" },
+        sms: "configured",
+        erTransfer: "configured",
+      },
+    }));
+    expect(out).toContain('id="sim-partial-caption"');
+    expect(out).toContain("Test Live Caption");
+    expect(out).toContain('id="preflight-card"');
+    expect(out).toContain('id="preflight-refresh"');
+    expect(out).toContain("LIVE READY");
+    expect(out).toContain("HMAC · enforced");
+    expect(out).toContain("WSS · /ws/relay");
+    expect(out).toContain("SQLite WAL · ok");
   });
 
   it("SMS & vet handoff tab shows the phone preview and the whisper briefing", () => {
