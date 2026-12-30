@@ -1,9 +1,11 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-**v2.12.0** · Twilio Voice AI Hackathon · Track 1.
+**v2.13.2** · Twilio Voice AI Hackathon · Track 1 (`694/694` automated tests PASS: `446` pytest + `248` Vitest).
 
 [Open the 30-second judge walkthrough](JUDGE.md).
+
+![Pawline v2.13.2 Protocol Inspector: live Twilio Preflight readiness card and client-side WebCrypto SHA-256 self-verifying audit seal (SHA-256 … ✓) at 1280×800](docs/screenshot-audit-seal-v213.png)
 
 ![Pawline v2.11 triage workbench: calibrated theobromine dose severity gauge, live voice latency waterfall, interactive ER map, and 3-tile case card](docs/screenshot-graphic-overhaul-v211.png)
 
