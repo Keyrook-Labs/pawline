@@ -19,7 +19,18 @@ export interface AuditDownloadResult {
   ok: boolean;
   filename?: string;
   bytes?: number;
+  sha256?: string;
   error?: string;
+}
+
+export function extractAuditSha256(rawJson: string): string | undefined {
+  try {
+    const parsed = JSON.parse(rawJson) as { integrity?: { canonicalSha256?: unknown } } | null;
+    const digest = parsed?.integrity?.canonicalSha256;
+    return typeof digest === "string" && /^[0-9a-f]{64}$/i.test(digest) ? digest : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function downloadAuditLog(
@@ -36,6 +47,7 @@ export async function downloadAuditLog(
     return { ok: false, error: `${res.status}: ${String((body as { detail?: string }).detail ?? "export failed")}` };
   }
   const text = scrubExport(await res.text(), owners);
+  const sha256 = extractAuditSha256(text);
   const filename = auditFilenameFromHeader(res.headers.get("content-disposition"), sessionId);
   if (typeof document !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
     const blob = new Blob([text], { type: "application/json" });
@@ -48,5 +60,5 @@ export async function downloadAuditLog(
     a.remove();
     URL.revokeObjectURL(href);
   }
-  return { ok: true, filename, bytes: text.length };
+  return { ok: true, filename, bytes: text.length, ...(sha256 ? { sha256 } : {}) };
 }

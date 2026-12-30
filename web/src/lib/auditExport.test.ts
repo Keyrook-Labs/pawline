@@ -40,4 +40,19 @@ describe("protocol inspector audit log export", () => {
     const res = await downloadAuditLog("live", "", fakeFetch);
     expect(res).toEqual({ ok: false, error: "401: console API key required" });
   });
+
+  it("extracts the canonical SHA-256 integrity seal when present", async () => {
+    const sha = "a".repeat(64);
+    const fakeFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          schema: "pawline.audit/v1",
+          integrity: { algorithm: "SHA-256", canonicalSha256: sha },
+        }),
+        { status: 200, headers: { "Content-Disposition": 'attachment; filename="pawline-audit-SEAL.json"' } },
+      )) as typeof fetch;
+    const res = await downloadAuditLog("SIM-seal", "", fakeFetch);
+    expect(res.ok).toBe(true);
+    expect(res.sha256).toBe(sha);
+  });
 });

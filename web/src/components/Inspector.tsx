@@ -91,7 +91,11 @@ export function Inspector(p: Props & { initialHideTokens?: boolean }) {
     setExportMsg("Exporting…");
     try {
       const res = await downloadAuditLog(p.sessionId, p.consoleKey, fetch, p.owners ?? []);
-      setExportMsg(res.ok ? `Saved ${res.filename} (PII redacted)` : (res.error ?? "Export failed"));
+      setExportMsg(
+        res.ok
+          ? `Saved ${res.filename} (PII redacted${res.sha256 ? ` · SHA-256 ${res.sha256.slice(0, 8)}…` : ""})`
+          : (res.error ?? "Export failed"),
+      );
     } catch (e) {
       setExportMsg(String(e));
     }
