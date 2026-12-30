@@ -12,6 +12,7 @@ export function VoiceTelemetryStrip({ telemetry }: { telemetry?: VoiceTelemetry 
   const turns = telemetry?.turns ?? [];
   const turn = turns.filter((sample) => sample.kind === "speech").at(-1) ?? turns.at(-1);
   const cutover = telemetry?.bargeIns?.at(-1)?.bargeInCutoverMs;
+  const checkIns = telemetry?.silenceRepromptCount ?? 0;
   const total = turn?.totalTurnMs;
   const scale = Math.max(total ?? 0, cutover ?? 0, 0.001);
   const values = { ...turn, bargeInCutoverMs: cutover };
@@ -46,6 +47,7 @@ export function VoiceTelemetryStrip({ telemetry }: { telemetry?: VoiceTelemetry 
         <span>
           Heard-only rollbacks
           {(telemetry?.errorRecoveryCount ?? 0) > 0 && ` · ${telemetry?.errorRecoveryCount} error ${telemetry?.errorRecoveryCount === 1 ? "recovery" : "recoveries"}`}
+          {checkIns > 0 && ` · ${checkIns} check-in${checkIns === 1 ? "" : "s"}`}
         </span>
       </div>
     </section>

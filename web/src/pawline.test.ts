@@ -516,8 +516,13 @@ describe("console helpers", () => {
     expect(out).not.toContain("Vet Pressed 1");
   });
 
-  it("transcript strikes through rolled-back speech and tags languages", () => {
-    const out = html(createElement(Transcript, { entries: TRANSCRIPT, progress: IDLE_PROGRESS, language: "en-US", canSend: true, onSend: noop }));
+  it("transcript shows the redacted live caption, strikes through rolled-back speech, and tags languages", () => {
+    const out = html(createElement(Transcript, {
+      entries: TRANSCRIPT, partialPrompt: "My PIN is ••", progress: IDLE_PROGRESS,
+      language: "en-US", canSend: true, onSend: noop,
+    }));
+    expect(out).toContain("Caller speaking…");
+    expect(out).toContain("My PIN is ••");
     expect(out).toContain('<del class="rolled"');
     expect(out).toContain("about 171 milligrams");
     expect(out).toContain("Cut in at 2.1s");
@@ -614,7 +619,7 @@ describe("v2 craft checks", () => {
       html(createElement(CaseCard, { caseData: CASE, pet: PET, assessment: assessment(), revisions: REVISIONS })),
       html(createElement(SmsHandoff, { sms: [], handoff: HANDOFF })),
       html(createElement(AuditLog, { tools: [] })),
-      html(createElement(Transcript, { entries: [], progress: IDLE_PROGRESS, language: "en-US", canSend: false, onSend: noop })),
+      html(createElement(Transcript, { entries: [], partialPrompt: null, progress: IDLE_PROGRESS, language: "en-US", canSend: false, onSend: noop })),
     ].join("");
     const headings = [...pages.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
     expect(headings.length).toBeGreaterThanOrEqual(8);

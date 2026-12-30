@@ -233,6 +233,13 @@ export interface VoiceTelemetry {
   heardOnlyRollbackCount: number;
   errorRecoveryCount?: number;
   errorRecoveries?: { agentEntryId: number; code: number | null; reason: string; recoveryMs: number }[];
+  silenceRepromptCount?: number;
+  silenceReprompts?: {
+    agentEntryId: number;
+    lang: string;
+    context: "pin" | "intake" | "emergency" | "care";
+    trigger: "timer" | "drill";
+  }[];
   summary: Record<VoiceMetric, { count: number; p50: number | null; p95: number | null }>;
 }
 
@@ -261,6 +268,7 @@ export interface Snapshot {
   handoff: Handoff | null;
   redFlag?: RedFlag | null;
   directory?: DirectoryKind;
+  partialPrompt: string | null;
   transcript: TranscriptEntry[];
   tools: ToolEntry[];
   voiceTelemetry?: VoiceTelemetry | null;

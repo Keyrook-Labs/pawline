@@ -53,6 +53,7 @@ class VoiceTelemetry:
     turns: list[dict] = field(default_factory=list)
     barge_ins: list[dict] = field(default_factory=list)
     error_recoveries: list[dict] = field(default_factory=list)
+    silence_reprompts: list[dict] = field(default_factory=list)
 
     def snapshot(self) -> dict:
         turns, barges, recoveries = self.turns[:], self.barge_ins[:], self.error_recoveries[:]
@@ -68,5 +69,7 @@ class VoiceTelemetry:
             "heardOnlyRollbackCount": sum(barge["rolledBackChars"] > 0 for barge in barges),
             "errorRecoveryCount": len(recoveries),
             "errorRecoveries": recoveries,
+            "silenceRepromptCount": len(self.silence_reprompts),
+            "silenceReprompts": self.silence_reprompts[:],
             "summary": summary,
         }

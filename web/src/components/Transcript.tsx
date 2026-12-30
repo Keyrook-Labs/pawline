@@ -5,6 +5,7 @@ import type { TranscriptEntry } from "../lib/types";
 
 interface Props {
   entries: TranscriptEntry[];
+  partialPrompt: string | null;
   progress: SpeakerProgress;
   language: string;
   canSend: boolean;
@@ -43,7 +44,7 @@ function AgentText({ e, progress, live }: { e: TranscriptEntry; progress: Speake
 
 const EMPTY_TEXT = "Answer the line. Caller speech, keypad tones and Pawline's replies appear here. A barge-in strikes through what the caller never heard.";
 
-export function Transcript({ entries, progress, language, canSend, onSend, inputRef, emptyText = EMPTY_TEXT }: Props) {
+export function Transcript({ entries, partialPrompt, progress, language, canSend, onSend, inputRef, emptyText = EMPTY_TEXT }: Props) {
   const listRef = useRef<HTMLOListElement>(null);
   const [draft, setDraft] = useState("");
   const lastAgentId = [...entries].reverse().find((e) => e.role === "agent")?.id;
@@ -66,6 +67,11 @@ export function Transcript({ entries, progress, language, canSend, onSend, input
       <div className="section-head">
         <h2>Live transcript</h2>
         <span className="section-sub">English ⇄ Spanish · now {langLabel(language)}</span>
+        {partialPrompt && (
+          <span className="partial-caption" title={partialPrompt}>
+            <strong>Caller speaking…</strong> “{partialPrompt}”
+          </span>
+        )}
       </div>
       <ol className="t-list" ref={listRef}>
         {entries.length === 0 && <li className="empty">{emptyText}</li>}

@@ -1,7 +1,7 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-**v2.8.0** · Twilio Voice AI Hackathon · Track 1, Wave 13.
+**v2.9.0** · Twilio Voice AI Hackathon · Track 1, Wave 14.
 
 [Open the 30-second judge walkthrough](JUDGE.md).
 
@@ -29,6 +29,13 @@ before any question about weight or amount.
 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
+
+## What's new in v2.9.0
+
+- **Live caller captions.** Interim ConversationRelay speech appears in Live Transcript with PIN digits, phones, emails, URLs and keys scrubbed before the caption enters memory. The caption clears when the caller finishes speaking, presses a key, interrupts or hangs up. Final speech still drives the triage turn.
+- **Bilingual silence check-ins.** Pawline checks in after 14 seconds of caller silence and adapts its wording to PIN entry, intake or the current assessment. It gives at most two consecutive check-ins and pauses them during ER handoff. Set `PAWLINE_SILENCE_REPROMPT_SEC=0` to disable the timer. Use **Inspector → Test Silence Nudge** on an active simulated call to trigger the same check-in and see the count in voice telemetry.
+
+![Pawline v2.9.0 Protocol Inspector after clicking Test Silence Nudge: context-aware clinic-PIN silence check-in spoken in Live Transcript with Silence nudge drill frame and clean 1280×800 layout](docs/screenshot-silence-nudge.png)
 
 ## What's new in v2.8.0
 

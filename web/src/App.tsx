@@ -709,6 +709,7 @@ export default function App() {
             {tab === "transcript" && (
               <Transcript
                 entries={snap?.transcript ?? []}
+                partialPrompt={snap?.partialPrompt ?? null}
                 progress={progress}
                 language={language}
                 canSend={line === "live" && via === "sim"}
@@ -754,6 +755,8 @@ export default function App() {
           cutIn();
           relay.current?.error("Simulated STT line dropout", 64101);
         }}
+        canNudge={line === "live" && via === "sim" && snap?.status === "active" && !snap.transferPending && !snap.handoff}
+        onTestSilenceNudge={() => relay.current?.silenceNudge()}
       />
       <ToxinGuide
         open={guide}

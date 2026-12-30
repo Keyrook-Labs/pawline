@@ -123,6 +123,7 @@ class CallSession:
     transfer_pending: bool = False
 
     transcript: list[dict] = field(default_factory=list)
+    partial_prompt: str | None = None
     tools: list[dict] = field(default_factory=list)
     frames: list[dict] = field(default_factory=list)
     frames_seen: int = 0  # includes frames trimmed from the rolling log
@@ -130,6 +131,7 @@ class CallSession:
     voice_telemetry: VoiceTelemetry = field(default_factory=VoiceTelemetry)
     last_error_recovery_at: float = -1e9
     consecutive_error_recoveries: int = 0
+    consecutive_silence_reprompts: int = 0
     _seq: int = 0
 
     # ---- identity -----------------------------------------------------------
@@ -152,6 +154,21 @@ class CallSession:
     @property
     def is_spanish(self) -> bool:
         return self.language.lower().startswith("es")
+
+    @property
+    def pet_verified(self) -> bool:
+        return self.pet is not None
+
+    @property
+    def can_reprompt(self) -> bool:
+        return (
+            self.status == "active" and not self.transfer_pending and self.handoff is None
+            and self.consecutive_silence_reprompts < 2
+        )
+
+    def resume_caller_turn(self) -> None:
+        self.partial_prompt = None
+        self.consecutive_silence_reprompts = 0
 
     def next_id(self) -> int:
         self._seq += 1
@@ -227,7 +244,7 @@ class CallSession:
                 "failures": self.pin_failures,
                 "remaining": max(0, 5 - self.pin_failures),
                 "lockedFor": locked_for,
-                "verified": self.pet is not None,
+                "verified": self.pet_verified,
             },
             "pet": self.pet,
             "slots": {
@@ -254,6 +271,7 @@ class CallSession:
             "transferPending": self.transfer_pending,
             "redFlag": self.red_flag,
             "directory": self.directory_kind,
+            "partialPrompt": self.partial_prompt,
             "transcript": self.transcript,
             "tools": self.tools,
             "voiceTelemetry": self.voice_telemetry.snapshot(),

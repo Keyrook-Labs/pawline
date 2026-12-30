@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from . import __version__, reference
 from . import directory as clinics_dir
 from . import handoff as transfer
-from .audit import PUBLIC_ADDRESSES, build_audit, entered_pins, owner_names, redact
+from .audit import PUBLIC_ADDRESSES, build_audit, entered_pins, owner_names, redact, redact_partial_prompt
 from .config import Settings, load_settings
 from .db import Database
 from .llm import AgentTurn, BaseEngine, make_engine
@@ -242,6 +242,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 session.add_system(f"Language switched to {code}")
                 await send(ws, session, {"type": "language", "ttsLanguage": code, "transcriptionLanguage": code})
             elif action["type"] == "end":
+                session.partial_prompt = None
                 data = action.get("handoffData")
                 frame: dict = {"type": "end"}
                 if data:
@@ -253,6 +254,49 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 await send(ws, session, frame)
         session.voice_telemetry.turns.append(timing.finish())
         await hub.publish(session)
+
+    async def idle_reprompt(ws: WebSocket, session: CallSession, trigger: Literal["timer", "drill"]) -> bool:
+        if not session.can_reprompt:
+            return False
+        tier = (session.assessment or {}).get("tier")
+        if tier in {"CRITICAL_ER", "URGENT_ER"}:
+            context = "emergency"
+            text = (
+                "¿Sigue en la línea? Si necesita ayuda para hablar con un veterinario de urgencias, puedo comunicarle. "
+                f"También puede llamar al Control de Envenenamiento Animal de la ASPCA al {clinics_dir.APCC_PHONE}."
+                if session.is_spanish else
+                "Are you still there? If you need help reaching an emergency vet, I can connect you. "
+                f"You can also call ASPCA Animal Poison Control at {clinics_dir.APCC_PHONE}."
+            )
+        elif session.assessment is not None:
+            context = "care"
+            text = (
+                "Sigo en la línea si tiene alguna pregunta sobre los pasos a seguir."
+                if session.is_spanish else "I'm still here if you have any questions about the next steps."
+            )
+        elif not session.pet_verified:
+            context = "pin"
+            text = (
+                "¿Sigue en la línea? Puede marcar el PIN de cuatro dígitos de su clínica o decirme qué comió su mascota."
+                if session.is_spanish else
+                "Are you still there? You can key in your four-digit clinic PIN or tell me what your pet ate."
+            )
+        else:
+            context = "intake"
+            text = (
+                "¿Sigue en la línea? Puede decirme qué comió su mascota y cuánto pesa aproximadamente."
+                if session.is_spanish else
+                "Are you still there? You can tell me what your pet ate and about how much they weigh."
+            )
+        session.consecutive_silence_reprompts += 1
+        session.partial_prompt = None
+        entry = session.add_agent(text)
+        await send(ws, session, {"type": "text", "token": text, "last": True, "lang": session.language})
+        session.voice_telemetry.silence_reprompts.append({
+            "agentEntryId": entry["id"], "lang": session.language, "context": context, "trigger": trigger,
+        })
+        await hub.publish(session)
+        return True
 
     def runner(session: CallSession, store: Database, timing: TurnTiming) -> ToolRunner:
         return ToolRunner(session, store, settings, clock=clock, sms_sender=sms_sender,
@@ -368,19 +412,31 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         # Demo replays get a fresh, unsaved in-memory store: case numbers, audit rows and PIN
         # counters in the real database are never touched by a replay.
         store = Database(":memory:") if demo else db
+        loop = asyncio.get_running_loop()
+        idle_since = loop.time()
+        speakers: set[str] = set()
         try:
             while True:
-                if session is not None and session.transfer_pending:
-                    try:
-                        raw = await asyncio.wait_for(ws.receive_text(), settings.transfer_hold_seconds)
-                    except TimeoutError:
+                # Keep the timeout in the receive loop so it cannot race a turn or outlive the socket.
+                transfer_wait = session is not None and session.status == "active" and session.transfer_pending
+                deadline = None
+                if transfer_wait:
+                    deadline = loop.time() + settings.transfer_hold_seconds
+                elif session is not None and session.can_reprompt and not speakers and settings.silence_reprompt_seconds > 0:
+                    deadline = idle_since + settings.silence_reprompt_seconds
+                try:
+                    async with asyncio.timeout_at(deadline):
+                        raw = await ws.receive_text()
+                except TimeoutError:
+                    if transfer_wait:
                         timing = TurnTiming("transferTimeout", timer(), timer)
                         session.add_system("No answer to the exposure question: transferring to the ER vet")
                         turn = await asyncio.to_thread(engine.complete_transfer, session, runner(session, store, timing))
                         await apply_turn(ws, session, turn, timing)
-                        continue
-                else:
-                    raw = await ws.receive_text()
+                    elif session is not None:
+                        await idle_reprompt(ws, session, "timer")
+                    idle_since = loop.time()
+                    continue
                 received = timer()
                 try:
                     msg = json.loads(raw)
@@ -416,20 +472,45 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                     await speak(ws, session, engine.greeting(session), timing)
                     session.voice_telemetry.turns.append(timing.finish())
                     await hub.publish(session)
+                    idle_since = loop.time()
                     continue
                 if session is None:
                     continue
+                if not sim and typ == "info" and msg.get("name") in ("agentSpeaking", "clientSpeaking"):
+                    speaker, value = msg["name"], msg.get("value")
+                    if value == "on":
+                        speakers.add(speaker)
+                    elif value == "off":
+                        speakers.discard(speaker)
+                        idle_since = loop.time()
+                    continue
+                if typ == "prompt" and not msg.get("last", True):
+                    session.log_frame("in", {"type": "prompt", "last": False})
+                    if session.status == "active":
+                        session.partial_prompt = redact_partial_prompt(str(msg.get("voicePrompt") or ""), session.session_id)
+                        await hub.publish(session)
+                        idle_since = loop.time()
+                    continue
                 session.log_frame("in", msg)
+                if typ in ("hangup", "end"):
+                    await ws.close()
+                    break
+                had_partial = session.partial_prompt is not None
+                if typ in ("prompt", "dtmf", "interrupt"):
+                    session.resume_caller_turn()
                 if typ == "prompt":
                     text = str(msg.get("voicePrompt") or "").strip()[:1000]
-                    if not msg.get("last", True) or not text:
-                        continue
-                    timing = TurnTiming("speech", received, timer)
-                    session.add_caller(text, msg.get("lang"))
-                    await hub.publish(session)
-                    turn = await asyncio.to_thread(engine.handle_prompt, session, text, runner(session, store, timing))
-                    await apply_turn(ws, session, turn, timing)
+                    if text:
+                        timing = TurnTiming("speech", received, timer)
+                        session.add_caller(text, msg.get("lang"))
+                        await hub.publish(session)
+                        turn = await asyncio.to_thread(engine.handle_prompt, session, text, runner(session, store, timing))
+                        await apply_turn(ws, session, turn, timing)
+                    elif had_partial:
+                        await hub.publish(session)
                 elif typ == "dtmf":
+                    if had_partial:
+                        await hub.publish(session)
                     timing = TurnTiming("dtmf", received, timer)
                     digit = str(msg.get("digit", ""))[:1]
                     turn = await asyncio.to_thread(engine.on_dtmf, session, digit, runner(session, store, timing))
@@ -479,14 +560,27 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                             "recoveryMs": elapsed_ms(received, timer()),
                         })
                     await hub.publish(session)
+                    if can_recover:
+                        idle_since = loop.time()
+                elif typ == "info" and msg.get("event") == "silence_timeout":
+                    if sim and await idle_reprompt(ws, session, "drill"):
+                        idle_since = loop.time()
+                    else:
+                        await hub.publish(session)
                 else:
                     await hub.publish(session)
+                if typ in ("prompt", "dtmf", "interrupt"):
+                    idle_since = loop.time()
         except WebSocketDisconnect:
             pass
         finally:
-            if session is not None and session.status == "active":
-                session.status = "ended"
-                await hub.publish(session)
+            if session is not None:
+                publish = session.status == "active" or session.partial_prompt is not None
+                if session.status == "active":
+                    session.status = "ended"
+                session.partial_prompt = None
+                if publish:
+                    await hub.publish(session)
             if demo:
                 store.close()
 

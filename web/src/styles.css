@@ -2060,6 +2060,20 @@ pre,
   min-height: 0;
 }
 
+.partial-caption {
+  min-width: 0;
+  margin-left: auto;
+  padding-inline: 8px;
+  border-radius: 999px;
+  background: var(--sand);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .t-list {
   flex: 1;
   min-height: 0;

@@ -62,6 +62,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
     handoff: obj(s.handoff),
     redFlag: obj(s.redFlag),
     directory: s.directory === "none" || s.directory === "verified" ? s.directory : mode === "twilio" ? "none" : "demo",
+    partialPrompt: str(s.partialPrompt) || null,
     transcript,
     tools: arr(s.tools),
     voiceTelemetry: obj(s.voiceTelemetry),

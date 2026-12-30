@@ -17,6 +17,8 @@ interface Props {
   owners?: (string | null | undefined)[];
   canGlitch?: boolean;
   onSimulateGlitch?: () => void;
+  canNudge?: boolean;
+  onTestSilenceNudge?: () => void;
 }
 
 export function frameSummary(f: Frame): string {
@@ -25,7 +27,7 @@ export function frameSummary(f: Frame): string {
     case "text":
       return `${d.last ? "last " : ""}"${String(d.token ?? "").slice(0, 60)}"`;
     case "prompt":
-      return `"${String(d.voicePrompt ?? "").slice(0, 60)}"`;
+      return d.last === false ? "Interim speech" : `"${String(d.voicePrompt ?? "").slice(0, 60)}"`;
     case "dtmf":
       return `digit ${String(d.digit)}`;
     case "interrupt":
@@ -38,6 +40,8 @@ export function frameSummary(f: Frame): string {
       return `callSid=${String(d.callSid ?? "").slice(0, 18)}`;
     case "error":
       return `${d.code ? `[${d.code}] ` : ""}${String(d.description ?? "line glitch").slice(0, 60)}`;
+    case "info":
+      return d.event === "silence_timeout" ? "Silence nudge drill" : "";
     default:
       return "";
   }
@@ -87,7 +91,7 @@ export function Inspector(p: Props) {
       <div className="drawer-section">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
           <div className="k" style={{ margin: 0 }}>ConversationRelay frames</div>
-          <div className="row" style={{ gap: "6px" }}>
+          <div className="row" style={{ gap: "6px", flexWrap: "wrap" }}>
             {p.onSimulateGlitch && (
               <button
                 className="btn btn-soft"
@@ -97,6 +101,17 @@ export function Inspector(p: Props) {
                 title="Send a ConversationRelay error frame to test graceful voice recovery"
               >
                 Test Line Glitch
+              </button>
+            )}
+            {p.onTestSilenceNudge && (
+              <button
+                className="btn btn-soft"
+                id="sim-silence-nudge"
+                onClick={p.onTestSilenceNudge}
+                disabled={!p.canNudge}
+                title="Trigger a caller silence check-in on the simulated line"
+              >
+                Test Silence Nudge
               </button>
             )}
             <button className="btn btn-soft" onClick={exportAudit} disabled={!p.sessionId}>

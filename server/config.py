@@ -28,6 +28,7 @@ class Settings:
     token_rate_limit_per_hour: int = 10
     # Silence after the feline-lily exposure question before the call is transferred anyway.
     transfer_hold_seconds: float = 45.0
+    silence_reprompt_seconds: float = 14.0
 
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None
@@ -79,6 +80,7 @@ def load_settings() -> Settings:
         allowed_origins=origins,
         console_api_key=env("CONSOLE_API_KEY") or None,
         token_rate_limit_per_hour=int(env("TOKEN_RATE_LIMIT_PER_HOUR") or 10),
+        silence_reprompt_seconds=float(env("PAWLINE_SILENCE_REPROMPT_SEC") or 14.0),
         twilio_account_sid=env("TWILIO_ACCOUNT_SID") or None,
         twilio_auth_token=env("TWILIO_AUTH_TOKEN") or None,
         twilio_api_key=env("TWILIO_API_KEY") or None,

@@ -99,6 +99,10 @@ export class SimRelay {
     this.send({ type: "error", description, code });
   }
 
+  silenceNudge(): void {
+    this.send({ type: "info", event: "silence_timeout" });
+  }
+
   close(): void {
     this.ws?.close();
     this.ws = null;

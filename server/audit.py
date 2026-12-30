@@ -71,6 +71,27 @@ GLUED_ACCOUNT_RE = re.compile(rf"{_SID}|sk-[A-Za-z0-9_-]{{16,}}")
 # Written and dictated emails: "maya@example.com", "maya at example dot com".
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b[\w.+-]+\s+(?:at|arroba)\s+[\w-]+(?:\s+(?:dot|punto)\s+[\w-]+)*"
                       r"\s+(?:dot|punto)\s+(?:com|net|org|edu|io|co|us)\b", re.IGNORECASE)
+PARTIAL_EMAIL_RE = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w.-]*")
+PARTIAL_URL_RE = re.compile(
+    r"\b(?:https?:/{0,2}|ftp:/?/?|www\.)\S*|"
+    r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?",
+    re.IGNORECASE,
+)
+PARTIAL_KEY_RE = re.compile(
+    r"\b(?:[a-z]{2}[0-9a-f]{32}|(?:AC|AP|CA|CF|MM|MZ|PN|RE|SK|SM|VX)[0-9a-f]{8,})"
+    r"|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|eyJ)[\w.-]*"
+    r"|\b(?:api[ _-]*key|auth[ _-]*token|access[ _-]*token|client[ _-]*secret|"
+    r"secret[ _-]*key|api[ _-]*secret|bearer)\b(?:\s+is\b)?[\s:=]+[\"']?[^\s,;\"']+"
+    r"|\b[0-9a-f]{24,}\b",
+    re.IGNORECASE,
+)
+PARTIAL_SPOKEN_PIN_RE = re.compile(
+    rf"(\b(?:pin|code|c[oó]digo)\b[^.?!\d]{{0,28}}?)(\d+|\b{_WORD}\b)"
+    rf"((?:[\s,-]+(?:\d+|\b{_WORD}\b))*)",
+    re.IGNORECASE,
+)
+
+
 _UNITS = r"(?:minutes?|mins?|hours?|hrs?|miles?|mi|mg|kg|lbs?|pounds?|grams?|oz|bars?|tablets?|pills?|squares?|pieces?)\b"
 _APT = r"(?:,?\s*(?:apt|apartment|unit|suite|ste)\.?\s*[\w-]+|,?\s*#\s*[\w-]+)?"
 ADDRESS_RE = re.compile(
@@ -99,6 +120,25 @@ _NON_NAME_WORDS = frozenset({
 
 def _iso(at: float) -> str:
     return datetime.fromtimestamp(at, tz=timezone.utc).isoformat(timespec="milliseconds")
+
+
+def redact_partial_prompt(text: str, session_id: str) -> str | None:
+    """Scrub interim speech before it can enter a session. Even a lone digit may be the start of a PIN."""
+    if len(text) > 4096:
+        return MASK
+    visible = HIDDEN_RE.sub("", text)
+    glued = visible != text
+    text = unicodedata.normalize("NFKC", visible).replace(session_id, MASK)
+    text = PARTIAL_EMAIL_RE.sub(MASK, EMAIL_RE.sub(MASK, text))
+    text = PARTIAL_URL_RE.sub(MASK, text)
+    if glued:
+        text = GLUED_ACCOUNT_RE.sub(MASK, text)
+    text = PARTIAL_KEY_RE.sub(MASK, text)
+    text = GLUED_PHONE_RE.sub(MASK, text)
+    text = PARTIAL_SPOKEN_PIN_RE.sub(
+        lambda m: m.group(1) + MASK if any(ch.isalpha() for ch in m.group(2) + m.group(3)) else m.group(), text
+    )
+    return re.sub(r"\d", "•", text).strip()[:1000] or None
 
 
 def entered_pins(s: CallSession) -> set[str]:
