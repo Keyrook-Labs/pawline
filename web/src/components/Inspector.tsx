@@ -63,12 +63,13 @@ export function frameSummary(f: Frame): string {
   }
 }
 
-export function Inspector(p: Props) {
+export function Inspector(p: Props & { initialHideTokens?: boolean }) {
   const [to, setTo] = useState("");
   const [dialMsg, setDialMsg] = useState<string | null>(null);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [preflight, setPreflight] = useState<PreflightSnapshot | null>(p.initialPreflight ?? null);
   const [preflightBusy, setPreflightBusy] = useState(false);
+  const [hideTokens, setHideTokens] = useState(Boolean(p.initialHideTokens));
 
   const loadPreflight = useCallback(async () => {
     setPreflightBusy(true);
@@ -165,7 +166,13 @@ export function Inspector(p: Props) {
       <div className="drawer-section">
         <div className="drawer-section-head">
           <div className="k">ConversationRelay frames</div>
-          <span className="soft-pill tone-idle num">{p.frames.length} frames</span>
+          <div className="drawer-head-right">
+            <label className="frame-filter-toggle" title="Hide outbound text token frames to inspect protocol events cleanly">
+              <input type="checkbox" checked={hideTokens} onChange={(e) => setHideTokens(e.target.checked)} />
+              <span>Hide tokens</span>
+            </label>
+            <span className="soft-pill tone-idle num">{p.frames.length} frames</span>
+          </div>
         </div>
         <div className="drawer-drills">
           {p.onSimulateGlitch && (
@@ -212,14 +219,20 @@ export function Inspector(p: Props) {
         )}
         {exportMsg && <p className="notice mono">{exportMsg}</p>}
         <ol className="frames mono">
-          {p.frames.length === 0 && <li className="muted">No frames yet.</li>}
-          {[...p.frames].reverse().map((f, i) => (
-            <li key={`${f.at}-${i}`} className={`frame frame-${f.dir}`}>
-              <span className="frame-dir">{f.dir === "in" ? "Twilio →" : "→ Twilio"}</span>
-              <span className="frame-type">{String(f.data.type)}</span>
-              <span className="frame-sum">{frameSummary(f)}</span>
-            </li>
-          ))}
+          {(() => {
+            const visible = hideTokens ? p.frames.filter((f) => f.data.type !== "text") : p.frames;
+            const hiddenCount = p.frames.length - visible.length;
+            if (visible.length === 0) {
+              return <li className="muted">{hiddenCount > 0 ? `${hiddenCount} text token frames hidden.` : "No frames yet."}</li>;
+            }
+            return [...visible].reverse().map((f, i) => (
+              <li key={`${f.at}-${i}`} className={`frame frame-${f.dir}`}>
+                <span className="frame-dir">{f.dir === "in" ? "Twilio →" : "→ Twilio"}</span>
+                <span className="frame-type">{String(f.data.type)}</span>
+                <span className="frame-sum">{frameSummary(f)}</span>
+              </li>
+            ));
+          })()}
         </ol>
       </div>
       {p.onToggleTones && (

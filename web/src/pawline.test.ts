@@ -705,4 +705,25 @@ describe("v2 craft checks", () => {
   it("OS speech stays muted by default", () => {
     expect(DEFAULT_OS_VOICE_MUTED).toBe(true);
   });
+
+  it("Inspector Hide tokens toggle filters verbose outbound text frames", () => {
+    const frames = [
+      { dir: "in" as const, data: { type: "prompt", voicePrompt: "Biscuit ate dark chocolate" }, at: 1 },
+      { dir: "out" as const, data: { type: "text", token: "Calculating dose..." }, at: 2 },
+    ];
+    const hidden = html(createElement(Inspector, {
+      open: true,
+      onClose: noop,
+      frames,
+      sessionId: "SIM-1",
+      consoleKey: "",
+      onConsoleKey: noop,
+      onReset: noop,
+      health: null,
+      initialHideTokens: true,
+    }));
+    expect(hidden).toContain("Hide tokens");
+    expect(hidden).toContain("Biscuit ate dark chocolate");
+    expect(hidden).not.toContain("Calculating dose...");
+  });
 });

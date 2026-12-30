@@ -1,11 +1,13 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-**v2.10.0** · Twilio Voice AI Hackathon · Track 1, Wave 15.
+**v2.11.0** · Twilio Voice AI Hackathon · Track 1.
 
 [Open the 30-second judge walkthrough](JUDGE.md).
 
-![Pawline triage console after Biscuit's barge-in: Rev 2 critical escalation, the vet pressed 1 and accepted, the labelled demo ER directory and what changed since Rev 1](docs/screenshot-console.png)
+![Pawline v2.11 triage workbench: calibrated theobromine dose severity gauge, live voice latency waterfall, interactive ER map, and 3-tile case card](docs/screenshot-graphic-overhaul-v211.png)
+
+![Pawline v2.11 4-stage ER vet warm whisper bridge pipeline (Relay → Dial ER → Whisper SBAR → Press-1 Bridge) and SMS care card](docs/screenshot-handoff-stepper-v211.png)
 
 ![Pawline Twilio ConversationRelay architecture: PSTN/Voice SDK, bidirectional /ws/relay loop, deterministic toxicology engine, SQLite WAL redaction, SMS care card, and Press-1 ER vet whisper bridge](docs/architecture-diagram.png)
 
