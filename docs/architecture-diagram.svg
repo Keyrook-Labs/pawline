@@ -1,0 +1,201 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <style>
+      .bg { fill: #FAF8F4; }
+      .panel { fill: #FFFFFF; stroke: #D8D2C5; stroke-width: 1.8; }
+      .panel-dark { fill: #12352C; stroke: #0C251E; stroke-width: 1.8; }
+      .panel-soft { fill: #F2EFE7; stroke: #D8D2C5; stroke-width: 1.5; }
+      .panel-warn { fill: #FFF6ED; stroke: #E4A362; stroke-width: 1.8; }
+      .panel-red { fill: #FDF2F1; stroke: #DC7B72; stroke-width: 1.8; }
+      .panel-green { fill: #EEF8F3; stroke: #5BAE8F; stroke-width: 1.8; }
+      .title { font: 700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #12352C; }
+      .sub { font: 500 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #53655F; }
+      .sec { font: 700 13px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #2E7D63; letter-spacing: 1.1px; }
+      .h3 { font: 700 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #12352C; }
+      .h3-w { font: 700 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #FAF8F4; }
+      .body { font: 500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #3E504B; }
+      .body-w { font: 500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #C8DDD5; }
+      .mono { font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #12352C; }
+      .mono-w { font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #8CE2C0; }
+      .mono-mut { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #60726C; }
+      .badge-g { fill: #E3F5EC; stroke: #5BAE8F; stroke-width: 1.2; }
+      .badge-r { fill: #FDE7E5; stroke: #DC7B72; stroke-width: 1.2; }
+      .badge-a { fill: #FEF0DB; stroke: #DF9E43; stroke-width: 1.2; }
+      .badge-d { fill: #1E4D40; stroke: #3E8B73; stroke-width: 1.2; }
+      .arrow { fill: none; stroke: #2E7D63; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-red { fill: none; stroke: #C93B2B; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-amb { fill: none; stroke: #C97A16; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 6 5; }
+      .arrow-lbl { font: 700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #12352C; }
+    </style>
+    <marker id="m-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2E7D63" />
+    </marker>
+    <marker id="m-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#C93B2B" />
+    </marker>
+    <marker id="m-amb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#C97A16" />
+    </marker>
+  </defs>
+
+  <rect width="1600" height="900" class="bg" />
+
+  <!-- Header -->
+  <rect x="44" y="34" width="44" height="44" rx="11" fill="#12352C" />
+  <path d="M66 45 V67 M55 56 H77" stroke="#FAF8F4" stroke-width="4" stroke-linecap="round" />
+  <text x="104" y="54" class="title">PAWLINE · Twilio ConversationRelay Architecture</text>
+  <text x="104" y="76" class="sub">After-Hours Pet Poison Triage Voice Agent · Track 1 · Deterministic mg/kg Math · Heard-Only Barge-In Rollback · Press-1 ER Vet Whisper</text>
+
+  <rect x="1220" y="38" width="336" height="38" rx="10" class="badge-g" />
+  <text x="1388" y="62" text-anchor="middle" class="mono">659 TESTS · HMAC-SHA1 · ZERO-LEAK AUDIT</text>
+
+  <!-- Column 1: Callers & Twilio Edge -->
+  <rect x="44" y="106" width="318" height="670" rx="16" class="panel-soft" />
+  <text x="68" y="136" class="sec">1 · CALLER &amp; TWILIO VOICE EDGE</text>
+
+  <rect x="64" y="156" width="278" height="122" rx="12" class="panel" />
+  <text x="82" y="184" class="h3">Pet Owner (PSTN / Browser)</text>
+  <text x="82" y="206" class="body">• Dials Twilio line or Browser Voice SDK</text>
+  <text x="82" y="226" class="body">• Enters 4-digit Clinic PIN via DTMF</text>
+  <text x="82" y="246" class="body">• Interrupts mid-sentence (en-US / es-US)</text>
+  <text x="82" y="266" class="mono-mut" style="font-size:10.2px">GET /api/twilio/token · /api/call/outbound</text>
+
+  <rect x="64" y="310" width="278" height="224" rx="12" class="panel-dark" />
+  <text x="82" y="338" class="h3-w">Twilio Programmable Voice</text>
+  <rect x="82" y="352" width="242" height="26" rx="6" class="badge-d" />
+  <text x="203" y="370" text-anchor="middle" class="mono-w">&lt;Connect action="/twiml/handoff"&gt;</text>
+  <text x="82" y="402" class="body-w">• ConversationRelay real-time STT/TTS</text>
+  <text x="82" y="422" class="body-w">• Google Neural2 (en-US &amp; es-US)</text>
+  <text x="82" y="442" class="body-w">• dtmfDetection + interruptible="any"</text>
+  <text x="82" y="462" class="body-w">• Interim partial prompts (last: false)</text>
+  <text x="82" y="482" class="body-w">• utteranceUntilInterrupt rollback</text>
+  <text x="82" y="514" class="mono-w">X-Twilio-Signature HMAC-SHA1</text>
+
+  <rect x="64" y="566" width="278" height="186" rx="12" class="panel-red" />
+  <text x="82" y="594" class="h3">ER Vet Warm Whisper Bridge</text>
+  <text x="82" y="616" class="body">1. Relay closes → POST /twiml/handoff</text>
+  <text x="82" y="636" class="body">2. &lt;Dial action="/twilio/dial-status"&gt;</text>
+  <text x="82" y="656" class="body">3. &lt;Number url="/twilio/vet-whisper"&gt;</text>
+  <text x="82" y="676" class="body">4. Reads Rev 2 SBAR to on-call ER vet</text>
+  <text x="82" y="696" class="body">5. &lt;Gather numDigits="1"&gt; → Press 1</text>
+  <text x="82" y="728" class="mono">POST /twilio/vet-whisper-response</text>
+
+  <!-- Column 2: FastAPI Orchestrator & Toxicology Core -->
+  <rect x="424" y="106" width="668" height="670" rx="16" class="panel" />
+  <text x="448" y="136" class="sec">2 · FASTAPI CONVERSATIONRELAY ORCHESTRATOR &amp; CLINICAL ENGINE</text>
+
+  <!-- WebSocket Ingress -->
+  <rect x="448" y="156" width="620" height="108" rx="12" class="panel-green" />
+  <text x="468" y="184" class="h3">Bidirectional Protocol Loop · WSS /ws/relay (Live) &amp; /ws/sim (Zero-Key)</text>
+  <text x="468" y="206" class="mono">IN  ▼  setup · prompt (last:false|true) · interrupt · dtmf · error · info</text>
+  <text x="468" y="226" class="mono">OUT ▲  text (streamed tokens) · language (en-US/es-US) · end (handoffMetadata)</text>
+  <text x="468" y="248" class="body" style="font-size:12px">Redacts interim PIN/phone digits · 3s glitch cooldown · 14s bilingual silence nudges</text>
+
+  <!-- Three Core Modules -->
+  <rect x="448" y="286" width="196" height="226" rx="12" class="panel-soft" />
+  <text x="464" y="314" class="h3">AI Voice Dialogue</text>
+  <text x="464" y="336" class="body">• LLM / Deterministic</text>
+  <text x="464" y="356" class="body">  fallback orchestrator</text>
+  <text x="464" y="376" class="body">• Asks only missing</text>
+  <text x="464" y="396" class="body">  species/wt/toxin facts</text>
+  <text x="464" y="416" class="body">• Tracks TTFT, Tool,</text>
+  <text x="464" y="436" class="body">  Turn &amp; Cutover ms</text>
+  <rect x="464" y="458" width="164" height="36" rx="8" class="badge-a" />
+  <text x="546" y="481" text-anchor="middle" class="mono">Rev 1 → Rev 2 Diffs</text>
+
+  <rect x="660" y="286" width="196" height="226" rx="12" class="panel-warn" />
+  <text x="676" y="314" class="h3">Toxicology Engine</text>
+  <text x="676" y="336" class="body">• 12 household toxins</text>
+  <text x="676" y="356" class="body">• Exact count × mg/kg</text>
+  <text x="676" y="376" class="body">  (never LLM math)</text>
+  <text x="676" y="396" class="body">• True Lilium vs Peace</text>
+  <text x="676" y="416" class="body">  &amp; Calla lily split</text>
+  <text x="676" y="436" class="body">• Red-flag instant ER</text>
+  <rect x="676" y="458" width="164" height="36" rx="8" class="badge-r" />
+  <text x="758" y="481" text-anchor="middle" class="mono">SAFE · AMBER · RED</text>
+
+  <rect x="872" y="286" width="196" height="226" rx="12" class="panel-soft" />
+  <text x="888" y="314" class="h3">Safety &amp; Redaction</text>
+  <text x="888" y="336" class="body">• Heard-only rollback</text>
+  <text x="888" y="356" class="body">  on barge-in cutover</text>
+  <text x="888" y="376" class="body">• Invisible Unicode</text>
+  <text x="888" y="396" class="body">  hardened scrubber</text>
+  <text x="888" y="416" class="body">• Masks phones, PINs,</text>
+  <text x="888" y="436" class="body">  SIDs &amp; owner PII</text>
+  <rect x="888" y="458" width="164" height="36" rx="8" class="badge-g" />
+  <text x="970" y="481" text-anchor="middle" class="mono">Zero Secrets Leaked</text>
+
+  <!-- Storage + Preflight Row -->
+  <rect x="448" y="536" width="300" height="216" rx="12" class="panel" />
+  <text x="468" y="564" class="h3">SQLite WAL Case Ledger</text>
+  <text x="468" y="588" class="body">• Persists final turns, Rev 1/Rev 2 dose</text>
+  <text x="468" y="608" class="body">  snapshots, ER handoff state &amp; wire audit</text>
+  <text x="468" y="628" class="body">• Never stores interim partial prompts</text>
+  <text x="468" y="648" class="body">• Honest clinic routing: live PSTN callers</text>
+  <text x="468" y="668" class="body">  never hear seeded demo Seattle clinics</text>
+  <text x="468" y="704" class="mono">GET /api/sessions/{id}/audit</text>
+  <text x="468" y="726" class="mono-mut" style="font-size:10.5px">POST /api/toxicology/check · /api/clinics</text>
+
+  <rect x="768" y="536" width="300" height="216" rx="12" class="panel-soft" />
+  <text x="788" y="564" class="h3">Live Twilio Preflight &amp; SMS</text>
+  <text x="788" y="588" class="body">• GET /api/preflight verifies HMAC, WSS,</text>
+  <text x="788" y="608" class="body">  SQLite WAL, LLM, Voice SDK, SMS, ER line</text>
+  <text x="788" y="628" class="body">• Async Twilio Programmable SMS sends</text>
+  <text x="788" y="648" class="body">  owner care card + ER address without</text>
+  <text x="788" y="668" class="body">  blocking active voice token streaming</text>
+  <text x="788" y="704" class="mono">GET /api/preflight · /api/health</text>
+  <text x="788" y="726" class="mono-mut">Zero credentials returned in JSON</text>
+
+  <!-- Column 3: Vet Triage Console & Outputs -->
+  <rect x="1154" y="106" width="402" height="670" rx="16" class="panel-soft" />
+  <text x="1178" y="136" class="sec">3 · LIVE CLINICAL CONSOLE &amp; OUTPUTS</text>
+
+  <rect x="1174" y="156" width="362" height="194" rx="12" class="panel" />
+  <text x="1192" y="184" class="h3">React 19 Triage Workbench</text>
+  <text x="1192" y="206" class="mono-mut">WSS /ws/console/{session_id} · Watch Live Calls</text>
+  <text x="1192" y="232" class="body">• Calibrated Theobromine / Toxin Dose Scale</text>
+  <text x="1192" y="252" class="body">• 4-Stage ER Bridge Pipeline (Relay → Press-1)</text>
+  <text x="1192" y="272" class="body">• Real-Time TTFT / Turn / Cutover Waterfall</text>
+  <text x="1192" y="292" class="body">• Interactive What-If Toxin Guide Calculator</text>
+  <text x="1192" y="312" class="body">• Live Redacted Partial Captions (Caller speaking…)</text>
+  <text x="1192" y="332" class="body">• 1-Click Drills: Glitch · Silence · Live Caption</text>
+
+  <rect x="1174" y="374" width="362" height="168" rx="12" class="panel-green" />
+  <text x="1192" y="402" class="h3">1-Page ER SBAR Intake Sheet</text>
+  <text x="1192" y="424" class="body">• Print-ready A4/Letter veterinary handoff</text>
+  <text x="1192" y="444" class="body">• Rev 1 → Rev 2 field-by-field revision diff</text>
+  <text x="1192" y="464" class="body">• Exact dose equation + Merck/FDA thresholds</text>
+  <text x="1192" y="484" class="body">• p50/p95 voice latency &amp; rollback footer</text>
+  <text x="1192" y="518" class="mono">Export SBAR (.md) · Audit (.json) · PDF</text>
+
+  <rect x="1174" y="566" width="362" height="186" rx="12" class="panel" />
+  <text x="1192" y="594" class="h3">Owner SMS Care Card &amp; Vet Bridge</text>
+  <text x="1192" y="616" class="body">• Owner receives immediate toxin instructions,</text>
+  <text x="1192" y="636" class="body">  emesis window warning &amp; nearest ER route</text>
+  <text x="1192" y="656" class="body">• On-call ER vet hears concise whisper brief</text>
+  <text x="1192" y="676" class="body">  before pressing 1 to bridge caller audio</text>
+  <text x="1192" y="696" class="body">• Verified zero demo-clinic leakage on PSTN</text>
+  <text x="1192" y="728" class="mono">Twilio Programmable SMS + Dial Whisper</text>
+
+  <!-- Arrows -->
+  <path d="M203 278 V308" class="arrow" marker-end="url(#m-green)" />
+  <path d="M342 396 H414 V210 H446" class="arrow" marker-start="url(#m-green)" marker-end="url(#m-green)" />
+  <text x="350" y="384" class="arrow-lbl">WSS</text>
+  <path d="M342 648 H414 V598 H446" class="arrow-red" marker-start="url(#m-red)" marker-end="url(#m-red)" />
+  <text x="348" y="636" class="arrow-lbl">Press-1</text>
+  <path d="M1092 246 H1172" class="arrow" marker-end="url(#m-green)" />
+  <text x="1100" y="234" class="arrow-lbl">WS Push</text>
+  <path d="M1068 622 H1124 V456 H1172" class="arrow-amb" marker-end="url(#m-amb)" />
+  <path d="M1068 662 H1172" class="arrow" marker-end="url(#m-green)" />
+  <text x="1098" y="650" class="arrow-lbl">SMS/Audit</text>
+
+  <!-- Footer Legend -->
+  <rect x="44" y="804" width="1512" height="62" rx="12" class="panel" />
+  <circle cx="76" cy="835" r="6" fill="#2E7D63" />
+  <text x="92" y="840" class="mono">Live ConversationRelay + Console WebSockets</text>
+  <circle cx="468" cy="835" r="6" fill="#C93B2B" />
+  <text x="484" y="840" class="mono">Press-1 Vet-Accepted Warm Whisper Transfer</text>
+  <circle cx="872" cy="835" r="6" fill="#C97A16" />
+  <text x="888" y="840" class="mono">Deterministic Toxicology + Redacted Exports</text>
+  <text x="1532" y="840" text-anchor="end" class="mono-mut">github.com/Keyrook-Labs/pawline</text>
+</svg>

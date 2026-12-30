@@ -7,6 +7,8 @@
 
 ![Pawline triage console after Biscuit's barge-in: Rev 2 critical escalation, the vet pressed 1 and accepted, the labelled demo ER directory and what changed since Rev 1](docs/screenshot-console.png)
 
+![Pawline Twilio ConversationRelay architecture: PSTN/Voice SDK, bidirectional /ws/relay loop, deterministic toxicology engine, SQLite WAL redaction, SMS care card, and Press-1 ER vet whisper bridge](docs/architecture-diagram.png)
+
 ![Pawline Protocol Inspector after clicking Test Line Glitch: inbound Twilio ConversationRelay error frame 64101 redacted, bilingual EN/ES recovery spoken with DTMF clinic PIN fallback, and telemetry recovery counter updated](docs/screenshot-glitch-recovery.png)
 
 It is 11:30 PM. A caller says *"Biscuit just ate three bars of 70% dark chocolate!"*
