@@ -111,6 +111,22 @@ export function Inspector(p: Props) {
   };
   if (!p.open) return null;
   const tw = (p.health?.twilio ?? {}) as Record<string, boolean>;
+  const llm = String(p.health?.llm ?? "Unknown");
+  const checks = preflight ? [
+    { label: "HMAC", value: preflight.webhookSignature, state: preflight.webhookSignature === "enforced" ? "ok" : "warn" },
+    { label: "WSS", value: preflight.conversationRelay?.path, state: preflight.conversationRelay?.status === "registered" ? "ok" : "bad" },
+    { label: "SQLite WAL", value: preflight.sqlite?.write, state: preflight.sqlite?.write === "ok" ? "ok" : "bad" },
+    { label: "LLM", value: `${preflight.llm?.active} (${preflight.llm?.status})`, state: preflight.llm?.status === "configured" ? "ok" : "warn" },
+    { label: "Voice SDK", value: preflight.voiceSdk, state: preflight.voiceSdk === "configured" ? "ok" : "warn" },
+    { label: "SMS", value: preflight.sms, state: preflight.sms === "configured" ? "ok" : "warn" },
+    { label: "ER transfer", value: preflight.erTransfer, state: preflight.erTransfer === "configured" ? "ok" : "warn" },
+  ] : [
+    { label: "LLM", value: llm, state: llm === "mock" || llm === "Unknown" ? "warn" : "ok" },
+    { label: "HMAC", value: tw.signatureValidation ? "On" : "Off", state: tw.signatureValidation ? "ok" : "warn" },
+    { label: "SMS", value: tw.sms ? "Configured" : "Preview only", state: tw.sms ? "ok" : "warn" },
+    { label: "Voice SDK", value: tw.voiceSdk ? "Configured" : "Not configured", state: tw.voiceSdk ? "ok" : "warn" },
+    { label: "ER transfer", value: tw.erVetLine ? "Configured" : "Not configured", state: tw.erVetLine ? "ok" : "warn" },
+  ];
   return (
     <aside className="drawer" aria-label="Protocol inspector">
       <header className="drawer-head">
@@ -123,79 +139,71 @@ export function Inspector(p: Props) {
         </button>
       </header>
       <div className="drawer-section" id="preflight-card" aria-label="Twilio live preflight readiness">
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-          <div className="k" style={{ margin: 0 }}>Twilio preflight (/api/preflight)</div>
-          <div className="row" style={{ gap: "6px", alignItems: "center" }}>
+        <div className="drawer-section-head">
+          <div className="k" title="/api/preflight">Twilio preflight</div>
+          <div className="drawer-actions">
             {preflight && (
               <span className={`preflight-pill is-${preflight.status}`}>
                 {preflight.status === "ready" ? "LIVE READY" : preflight.status === "degraded" ? "DEGRADED" : "DEMO MODE"}
               </span>
             )}
-            <button className="btn btn-soft" id="preflight-refresh" onClick={() => void loadPreflight()} disabled={preflightBusy}>
+            <button className="btn btn-mini" id="preflight-refresh" onClick={() => void loadPreflight()} disabled={preflightBusy}>
               {preflightBusy ? "Checking…" : "Re-check"}
             </button>
           </div>
         </div>
-        {preflight ? (
-          <ul className="preflight-grid mono">
-            <li className={preflight.webhookSignature === "enforced" ? "is-ok" : "is-warn"}>HMAC · {preflight.webhookSignature}</li>
-            <li className={preflight.conversationRelay?.status === "registered" ? "is-ok" : "is-bad"}>WSS · {preflight.conversationRelay?.path}</li>
-            <li className={preflight.sqlite?.write === "ok" ? "is-ok" : "is-bad"}>SQLite WAL · {preflight.sqlite?.write}</li>
-            <li className={preflight.llm?.status === "configured" ? "is-ok" : "is-warn"}>LLM · {preflight.llm?.active} ({preflight.llm?.status})</li>
-            <li className={preflight.voiceSdk === "configured" ? "is-ok" : "is-warn"}>Voice SDK · {preflight.voiceSdk}</li>
-            <li className={preflight.sms === "configured" ? "is-ok" : "is-warn"}>SMS {preflight.sms} · ER {preflight.erTransfer}</li>
-          </ul>
-        ) : (
-          <ul className="caps">
-            <li>LLM · {String(p.health?.llm ?? "?")}</li>
-            <li>Signature validation · {tw.signatureValidation ? "on" : "off"}</li>
-            <li>Twilio SMS · {tw.sms ? "configured" : "preview only"}</li>
-            <li>Voice SDK · {tw.voiceSdk ? "configured" : "not configured"}</li>
-            <li>ER DVM line · {tw.erVetLine ? "configured" : "not configured"}</li>
-          </ul>
-        )}
+        <ul className="preflight-grid">
+          {checks.map(({ label, value, state }) => (
+            <li key={label} className={`is-${state}`}>
+              <span className="preflight-mark" aria-hidden>{state === "ok" ? "✓" : state === "bad" ? "×" : "–"}</span>
+              <span className="sr-only">{state === "ok" ? "Ready: " : state === "bad" ? "Unavailable: " : "Check: "}</span>
+              <span>{label} · {value}</span>
+            </li>
+          ))}
+        </ul>
       </div>
       <div className="drawer-section">
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-          <div className="k" style={{ margin: 0 }}>ConversationRelay frames</div>
-          <div className="row" style={{ gap: "6px", flexWrap: "wrap" }}>
-            {p.onSimulateGlitch && (
-              <button
-                className="btn btn-soft"
-                id="sim-line-glitch"
-                onClick={p.onSimulateGlitch}
-                disabled={!p.canGlitch}
-                title="Send a ConversationRelay error frame to test graceful voice recovery"
-              >
-                Test Line Glitch
-              </button>
-            )}
-            {p.onTestSilenceNudge && (
-              <button
-                className="btn btn-soft"
-                id="sim-silence-nudge"
-                onClick={p.onTestSilenceNudge}
-                disabled={!p.canNudge}
-                title="Trigger a caller silence check-in on the simulated line"
-              >
-                Test Silence Nudge
-              </button>
-            )}
-            {p.onTestPartialCaption && (
-              <button
-                className="btn btn-soft"
-                id="sim-partial-caption"
-                onClick={p.onTestPartialCaption}
-                disabled={!p.canPartial}
-                title="Send a redacted ConversationRelay partial prompt (last: false) containing synthetic PIN & phone digits"
-              >
-                Test Live Caption
-              </button>
-            )}
-            <button className="btn btn-soft" onClick={exportAudit} disabled={!p.sessionId}>
-              Export Audit Log (.json)
+        <div className="drawer-section-head">
+          <div className="k">ConversationRelay frames</div>
+          <span className="soft-pill tone-idle num">{p.frames.length} frames</span>
+        </div>
+        <div className="drawer-drills">
+          {p.onSimulateGlitch && (
+            <button
+              className="btn btn-mini"
+              id="sim-line-glitch"
+              onClick={p.onSimulateGlitch}
+              disabled={!p.canGlitch}
+              title="Send a ConversationRelay error frame to test graceful voice recovery"
+            >
+              Test Line Glitch
             </button>
-          </div>
+          )}
+          {p.onTestSilenceNudge && (
+            <button
+              className="btn btn-mini"
+              id="sim-silence-nudge"
+              onClick={p.onTestSilenceNudge}
+              disabled={!p.canNudge}
+              title="Trigger a caller silence check-in on the simulated line"
+            >
+              Test Silence Nudge
+            </button>
+          )}
+          {p.onTestPartialCaption && (
+            <button
+              className="btn btn-mini"
+              id="sim-partial-caption"
+              onClick={p.onTestPartialCaption}
+              disabled={!p.canPartial}
+              title="Send a redacted ConversationRelay partial prompt (last: false) containing synthetic PIN & phone digits"
+            >
+              Test Live Caption
+            </button>
+          )}
+          <button className="btn btn-mini" onClick={exportAudit} disabled={!p.sessionId} title="Export Audit Log (.json)">
+            Export audit JSON
+          </button>
         </div>
         {p.partialPrompt && (
           <p className="inspector-partial" role="status" aria-label="Live redacted caption preview">
@@ -215,15 +223,14 @@ export function Inspector(p: Props) {
         </ol>
       </div>
       {p.onToggleTones && (
-        <div className="drawer-section">
+        <div className="drawer-section drawer-section-head">
           <div className="k">Line tones</div>
-          <button className={`toggle toggle-left${p.tonesMuted ? "" : " toggle-on"}`} onClick={p.onToggleTones} aria-pressed={!p.tonesMuted}>
+          <button className={`toggle toggle-left${p.tonesMuted ? "" : " toggle-on"}`} onClick={p.onToggleTones} aria-pressed={!p.tonesMuted} aria-label="Ring, keypad and handoff chime" title="Ring, keypad and handoff chime">
             <span className="switch" aria-hidden>
               <i />
             </span>
-            Ring, keypad and handoff chime: {p.tonesMuted ? "Off" : "On"}
+            {p.tonesMuted ? "Off" : "On"}
           </button>
-          <p className="caps-note">Quiet WebAudio cues, armed by your first click. Never speech.</p>
         </div>
       )}
       <div className="drawer-section">

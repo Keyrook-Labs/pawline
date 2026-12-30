@@ -28,7 +28,7 @@ const STATUS_TEXT: Record<string, string> = {
 /** "Triage level" → "triage level", while "ER bay" keeps its acronym. */
 const midSentence = (label: string) => (/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1));
 
-/** Key clinical facts as two short sentences of plain prose. */
+/** A readable intake narrative for clinicians who need to relay the case aloud. */
 export function caseSummary(c: CaseData | null, pet: Pet | null): { story: string; owner: string | null } | null {
   const allergy = (a: string | null | undefined) => (a ? ` · allergy: ${a}` : "");
   if (c) {
@@ -56,7 +56,14 @@ export function CaseCard({ caseData: c, pet, assessment: a, revisions, redFlag =
   const shown = ranked.slice(0, MAX_DIFF_ROWS);
   // Total milligrams follows from substance and amount, so it isn't listed again.
   const rest = ranked.slice(MAX_DIFF_ROWS).filter((r) => r.field !== "totalMg");
-  const summary = caseSummary(c, pet);
+  const patient = c ?? pet;
+  const patientDetail = patient
+    ? [patient.breed ?? (c && !c.petName ? null : patient.species), patient.weightLb != null ? `${patient.weightLb} lb` : null].filter(Boolean).join(" · ")
+    : "";
+  const narrative = caseSummary(c, pet);
+  const owner = patient?.owner;
+  const allergy = patient?.allergies;
+  const reportedSigns = c?.symptoms && c.symptoms !== "none reported" ? c.symptoms : null;
 
   return (
     <section className="case" aria-label="Triage case">
@@ -64,23 +71,35 @@ export function CaseCard({ caseData: c, pet, assessment: a, revisions, redFlag =
         <div className="case-title">
           <h2>{c ? `Case ${c.caseId}` : "Triage case"}</h2>
           <span className="case-sub">
-            {c ? `Rev ${c.revision} · ${STATUS_TEXT[c.status] ?? c.status.toLowerCase().replace(/_/g, " ")}` : redFlag ? "Red flag first" : "Opens once the dose is known"}
+            {c ? `Rev ${c.revision} · ${STATUS_TEXT[c.status] ?? c.status.toLowerCase().replace(/_/g, " ")}` : redFlag ? "Red flag first" : "Intake pending"}
           </span>
         </div>
         {c && <span className={`soft-pill tone-${TIER_TONE[c.tier]}`}>{TIER_LABEL[c.tier]}</span>}
       </header>
 
-      {summary ? (
-        <p className="case-prose">
-          {summary.story}
-          {summary.owner && <span className="case-owner"> {summary.owner}</span>}
-        </p>
+      {patient ? (
+        <dl className="case-facts">
+          <div>
+            <dt>Patient</dt>
+            <dd>{c ? c.petName ?? `Unverified ${c.species}` : pet?.name}</dd>
+            {patientDetail && <dd className="case-fact-detail">{patientDetail}</dd>}
+          </div>
+          <div>
+            <dt>{c ? "Exposure" : "Home clinic"}</dt>
+            <dd>{c ? lily ? "True lily" : c.toxinName : pet?.clinic ?? "On file"}</dd>
+            {c?.amount && <dd className="case-fact-detail">{c.amount}</dd>}
+          </div>
+          {reportedSigns && <div className="case-fact-alert"><dt>Reported signs</dt><dd>{reportedSigns}</dd></div>}
+          {(owner || allergy) && (
+            <div>
+              <dt>Owner</dt>
+              {owner && <dd>{owner}</dd>}
+              {allergy && <dd className="case-fact-detail">allergy: {allergy}</dd>}
+            </div>
+          )}
+        </dl>
       ) : (
-        <p className="empty">
-          {redFlag
-            ? "A life-threatening sign went to the vet before any dose, so no case was opened. The vet briefing has what is known."
-            : "Verify a clinic PIN or describe the pet. Pawline computes the dose and opens the case."}
-        </p>
+        <p className="empty">{redFlag ? "Exposure details in the vet briefing" : "Enter a clinic PIN or describe the pet."}</p>
       )}
 
       <div className="changes">
@@ -104,11 +123,15 @@ export function CaseCard({ caseData: c, pet, assessment: a, revisions, redFlag =
             {rest.length > 0 && <p className="change-more">Also updated: {rest.map((r) => midSentence(r.label)).join(", ")}</p>}
           </>
         ) : (
-          <p className="empty small">
-            {a ? "Rev 1 is on file. A caller correction amends the case and shows the field-by-field change here." : "Caller corrections amend the case with a field-by-field diff."}
-          </p>
+          <p className="empty small">{a ? "Rev 1 · initial assessment" : "Awaiting assessment"}</p>
         )}
       </div>
+      {narrative && (
+        <details className="transfer-details case-narrative">
+          <summary>Intake narrative</summary>
+          <p>{narrative.story} {narrative.owner}</p>
+        </details>
+      )}
     </section>
   );
 }

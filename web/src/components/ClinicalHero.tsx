@@ -52,6 +52,14 @@ export function heroSummary(a: Assessment | null, c: CaseData | null): string[] 
 
 export const LISTENING_TITLE = "Listening for live Twilio PSTN calls...";
 
+const FACT_ICON = {
+  alert: "M12 8v5m0 3h.01M10 4 2 18h20L14 4a2.3 2.3 0 0 0-4 0Z",
+  exposure: "M7 3h10m-7 0v7l-5 8a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-8V3",
+  time: "M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  destination: "M20 9c0 5-8 11-8 11S4 14 4 9a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z",
+  transfer: "M3 12h18m-6-6 6 6-6 6",
+};
+
 /** The headline facts for a transfer made before any dose: the sign, then what is known. */
 export function redFlagSummary(r: RedFlag): string[] {
   return [
@@ -83,8 +91,13 @@ export function ClinicalHero({
   const tone = tier ? TIER_TONE[tier] : "idle";
   const name = c?.petName ?? pet?.name ?? red?.petName ?? null;
   const rev = c?.revision ?? a?.revision ?? null;
-  const summary = red ? redFlagSummary(red) : heroSummary(a, c);
+  const facts = red ? redFlagSummary(red) : heroSummary(a, c);
   const emesis = emesisCallout(a);
+  const minutes = a?.minutesSinceIngestion ?? c?.minutesSinceIngestion;
+  const factIcons = red
+    ? [FACT_ICON.exposure, FACT_ICON.transfer]
+    : [FACT_ICON.exposure, ...(Number.isFinite(minutes) ? [FACT_ICON.time] : []), FACT_ICON.destination];
+  const supportingFacts = red ? facts.slice(1) : facts;
 
   let title: string;
   if (red) title = `${name ?? (red.species ? `Your ${red.species}` : "This pet")} needs a vet now`;
@@ -113,42 +126,44 @@ export function ClinicalHero({
         </span>
       </div>
 
-      <div className="hero-row">
+      <div className={`dose-card tone-${tone}`}>
         <div className="figure">
-          <span className="figure-num" data-testid="dose">
-            {red ? "Now" : a ? (a.anyExposure || a.doseMgKg === null ? "Any" : fmtDose(a.doseMgKg)) : "—"}
-          </span>
-          <span className="figure-unit">{red ? "vet transfer" : a && isDoseIndependent(a) ? "exposure" : "mg/kg"}</span>
+          <span className="figure-label">{red ? "Red flag" : a && isDoseIndependent(a) ? "Reported contact" : a ? "Estimated dose" : "Dose pending"}</span>
+          <div className="figure-value">
+            <span className="figure-num" data-testid="dose">
+              {red ? "Now" : a ? (a.anyExposure || a.doseMgKg === null ? "Any" : fmtDose(a.doseMgKg)) : "—"}
+            </span>
+            <span className="figure-unit">{red ? "vet transfer" : a && isDoseIndependent(a) ? "exposure" : "mg/kg"}</span>
+          </div>
         </div>
-        <div className="hero-summary">
-          {summary.length ? (
-            <p className="hero-lede">
-              {summary.map((s, i) => (
-                <span key={i}>
-                  {i > 0 && <span className="sep"> · </span>}
-                  {s}
-                </span>
-              ))}
-            </p>
-          ) : (
-            <p className="hero-lede muted">
-              {pet
-                ? `Pawline is listening for what ${pet.name} ate and when. The dose is computed from the ${pet.weightLb} lb record weight.`
-                : listening
-                  ? "Dial the Pawline number from a real phone. The call appears here as it happens, dose, case and vet transfer included."
-                  : "Answer the line to begin. Pawline converts what the pet ate into a mg/kg dose and transfers to a vet when it crosses a threshold."}
-            </p>
-          )}
-          {a && (
-            <div className="hero-chips">
-              {emesis && <span className={`callout${emesis.crit ? " callout-crit" : ""}`}>{emesis.text}</span>}
-              <span className="callout callout-quiet">Expected signs: {a.expectedSigns}</span>
-            </div>
-          )}
-        </div>
+        {red ? (
+          <div className="dose-red">
+            <svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d={FACT_ICON.alert} />
+            </svg>
+            <strong>{facts[0]}</strong>
+          </div>
+        ) : <DoseSpectrum assessment={a} previousDose={previousDose} previousRevision={previousRevision} />}
       </div>
 
-      <DoseSpectrum assessment={a} previousDose={previousDose} previousRevision={previousRevision} />
+      {supportingFacts.length > 0 && (
+        <ul className="hero-facts">
+          {supportingFacts.map((fact, i) => (
+            <li key={fact}>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d={factIcons[i]} />
+              </svg>
+              {fact}
+            </li>
+          ))}
+        </ul>
+      )}
+      {a && (
+        <div className="hero-chips">
+          {emesis && <span className={`callout${emesis.crit ? " callout-crit" : ""}`}>{emesis.text}</span>}
+          <span className="callout callout-quiet">Expected signs: {a.expectedSigns}</span>
+        </div>
+      )}
     </section>
   );
 }
@@ -169,6 +184,8 @@ export function DoseSpectrum({
   const max = any ? 1 : scaleMaxFor(bands, dose, prev);
   const projected = any ? [] : projectBands(bands, max, 0, 100);
   const ticks = any ? [] : ticksFor(bands, max);
+  const crowded = ticks.some((t, i) => i > 0 && t - ticks[i - 1] < max * 0.1);
+  const visibleTicks = crowded ? [ticks[0], ticks[ticks.length - 1]] : ticks;
   const x = dose !== null ? valueToX(dose, max, 0, 100) : null;
   const px = prev !== null ? valueToX(prev, max, 0, 100) : null;
   const active = dose !== null ? bandAt(bands, dose).label : null;
@@ -176,7 +193,7 @@ export function DoseSpectrum({
   const background = any ? "linear-gradient(90deg, #E05A3F 0%, #C0312B 100%)" : spectrumGradient(bands, max);
 
   return (
-    <div className="spectrum" role="img" aria-label={a ? `${dose === null ? "Any exposure" : `${fmtDose(dose)} mg/kg`}, ${sentenceCase(a.band)}` : "No dose calculated"}>
+    <div className={`spectrum${any ? " spectrum-contact" : ""}`} role="img" aria-label={a ? `${dose === null ? "Any exposure" : `${fmtDose(dose)} mg/kg`}, ${sentenceCase(a.band)}` : "No dose calculated"}>
       <div className="spectrum-head">
         <span className="spectrum-title">
           {a
@@ -201,8 +218,9 @@ export function DoseSpectrum({
       {!any && (
         <div className="spectrum-bands" aria-hidden>
           {projected.map((b) => (
-            <span key={b.label} className={`band-label${active === b.label ? " on" : ""}`} style={{ left: `${b.x}%`, width: `${b.width}%` }}>
-              {sentenceCase(b.label)}
+            <span key={b.label} className={`band-label band-${TIER_TONE[b.tier]}${active === b.label ? " on" : ""}`}>
+              <i />
+              {sentenceCase(b.label)}{crowded && ` ≥${fmtDose(b.start)}`}
             </span>
           ))}
         </div>
@@ -221,7 +239,7 @@ export function DoseSpectrum({
         <div className="spectrum-any">Any exposure is {sentenceCase(a!.band)}</div>
       ) : (
         <div className="ticks" aria-hidden>
-          {ticks.map((t) => {
+          {visibleTicks.map((t) => {
             const tx = valueToX(t, max, 0, 100);
             const last = t >= max;
             return (
