@@ -43,7 +43,10 @@ export function VoiceTelemetryStrip({ telemetry }: { telemetry?: VoiceTelemetry 
       </dl>
       <div className="voice-telemetry-rollback">
         <strong>{telemetry?.heardOnlyRollbackCount ?? 0}</strong>
-        <span>Heard-only rollbacks</span>
+        <span>
+          Heard-only rollbacks
+          {(telemetry?.errorRecoveryCount ?? 0) > 0 && ` · ${telemetry?.errorRecoveryCount} error ${telemetry?.errorRecoveryCount === 1 ? "recovery" : "recoveries"}`}
+        </span>
       </div>
     </section>
   );

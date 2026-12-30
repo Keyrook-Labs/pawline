@@ -95,6 +95,10 @@ export class SimRelay {
     this.send({ type: "interrupt", utteranceUntilInterrupt, durationUntilInterruptMs });
   }
 
+  error(description = "Simulated STT line dropout", code = 64101): void {
+    this.send({ type: "error", description, code });
+  }
+
   close(): void {
     this.ws?.close();
     this.ws = null;

@@ -128,6 +128,8 @@ class CallSession:
     frames_seen: int = 0  # includes frames trimmed from the rolling log
     history: list[dict] = field(default_factory=list)  # LLM-facing chat history
     voice_telemetry: VoiceTelemetry = field(default_factory=VoiceTelemetry)
+    last_error_recovery_at: float = -1e9
+    consecutive_error_recoveries: int = 0
     _seq: int = 0
 
     # ---- identity -----------------------------------------------------------
@@ -157,6 +159,7 @@ class CallSession:
 
     # ---- transcript ---------------------------------------------------------
     def add_caller(self, text: str, lang: str | None = None, kind: str = "speech") -> dict:
+        self.consecutive_error_recoveries = 0
         entry = {
             "id": self.next_id(), "role": "caller", "text": text, "lang": lang or self.language,
             "kind": kind, "at": time.time(),

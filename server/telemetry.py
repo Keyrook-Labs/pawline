@@ -52,9 +52,10 @@ def percentiles(samples: list[float]) -> dict:
 class VoiceTelemetry:
     turns: list[dict] = field(default_factory=list)
     barge_ins: list[dict] = field(default_factory=list)
+    error_recoveries: list[dict] = field(default_factory=list)
 
     def snapshot(self) -> dict:
-        turns, barges = self.turns[:], self.barge_ins[:]
+        turns, barges, recoveries = self.turns[:], self.barge_ins[:], self.error_recoveries[:]
         summary = {
             metric: percentiles([turn[metric] for turn in turns if turn[metric] is not None])
             for metric in ("speechEndToFirstTokenMs", "toolExecMs", "totalTurnMs")
@@ -65,5 +66,7 @@ class VoiceTelemetry:
             "turns": turns,
             "bargeIns": barges,
             "heardOnlyRollbackCount": sum(barge["rolledBackChars"] > 0 for barge in barges),
+            "errorRecoveryCount": len(recoveries),
+            "errorRecoveries": recoveries,
             "summary": summary,
         }

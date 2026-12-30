@@ -15,6 +15,8 @@ interface Props {
   onToggleTones?: () => void;
   /** Owner names on screen: the download is checked for them once more. */
   owners?: (string | null | undefined)[];
+  canGlitch?: boolean;
+  onSimulateGlitch?: () => void;
 }
 
 export function frameSummary(f: Frame): string {
@@ -34,6 +36,8 @@ export function frameSummary(f: Frame): string {
       return d.handoffData ? "handoffData → /twiml/handoff" : "hangup";
     case "setup":
       return `callSid=${String(d.callSid ?? "").slice(0, 18)}`;
+    case "error":
+      return `${d.code ? `[${d.code}] ` : ""}${String(d.description ?? "line glitch").slice(0, 60)}`;
     default:
       return "";
   }
@@ -81,11 +85,24 @@ export function Inspector(p: Props) {
         </button>
       </header>
       <div className="drawer-section">
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
           <div className="k" style={{ margin: 0 }}>ConversationRelay frames</div>
-          <button className="btn btn-soft" onClick={exportAudit} disabled={!p.sessionId}>
-            Export Audit Log (.json)
-          </button>
+          <div className="row" style={{ gap: "6px" }}>
+            {p.onSimulateGlitch && (
+              <button
+                className="btn btn-soft"
+                id="sim-line-glitch"
+                onClick={p.onSimulateGlitch}
+                disabled={!p.canGlitch}
+                title="Send a ConversationRelay error frame to test graceful voice recovery"
+              >
+                Test Line Glitch
+              </button>
+            )}
+            <button className="btn btn-soft" onClick={exportAudit} disabled={!p.sessionId}>
+              Export Audit Log (.json)
+            </button>
+          </div>
         </div>
         {exportMsg && <p className="notice mono">{exportMsg}</p>}
         <ol className="frames mono">

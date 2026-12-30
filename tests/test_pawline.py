@@ -808,8 +808,10 @@ def test_partial_prompts_ignored_and_bad_frames_tolerated(client):
         collect(ws)
         ws.send_json({"type": "prompt", "voicePrompt": "my dog", "last": False})
         ws.send_json({"type": "error", "description": "test error"})
+        collect(ws)
     snap = client.get("/api/sessions/SIM-partial").json()
-    assert [t["role"] for t in snap["transcript"]] == ["agent", "system"]
+    assert [t["role"] for t in snap["transcript"]] == ["agent", "system", "agent"]
+    assert snap["voiceTelemetry"]["errorRecoveryCount"] == 1
     assert snap["status"] == "ended"
 
 
@@ -1690,12 +1692,12 @@ def test_reference_api_needs_no_console_key_and_opens_no_session(tmp_path, clock
     assert app.state.registry.latest() is None
 
 
-def test_server_and_web_package_are_version_2_7_0(client):
-    assert client.get("/api/health").json()["version"] == "2.7.0"
+def test_server_and_web_package_are_version_2_8_0(client):
+    assert client.get("/api/health").json()["version"] == "2.8.0"
     for name in ("package.json", "package-lock.json"):
         package = json.loads((DEMO_TS.parents[2] / name).read_text(encoding="utf-8"))
-        assert package["version"] == "2.7.0"
-        assert package.get("packages", {}).get("", package)["version"] == "2.7.0"
+        assert package["version"] == "2.8.0"
+        assert package.get("packages", {}).get("", package)["version"] == "2.8.0"
 
 
 # =============================================================== v2.7 voice telemetry and preflight
@@ -1811,7 +1813,7 @@ def test_preflight_demo_is_deterministic_and_write_probe_leaves_no_rows(client):
     assert first.status_code == 200 and first.content == second.content
     assert first.headers["cache-control"] == "no-store"
     assert first.json() == {
-        "version": "2.7.0", "status": "demo", "webhookSignature": "disabled",
+        "version": "2.8.0", "status": "demo", "webhookSignature": "disabled",
         "conversationRelay": {"path": "/ws/relay", "status": "registered", "simulator": "enabled"},
         "voiceSdk": "demo", "llm": {"requested": "mock", "active": "mock", "status": "demo"},
         "sqlite": {"write": "ok"}, "sms": "demo", "erTransfer": "fallback",
@@ -1837,7 +1839,7 @@ def test_preflight_reports_only_fixed_statuses_even_with_all_live_secrets(tmp_pa
         response = c.get("/api/preflight?token=never-echo-query", headers={"x-console-api-key": "never-echo-header"})
         assert response.status_code == 200
         assert response.json() == {
-            "version": "2.7.0", "status": "ready", "webhookSignature": "enforced",
+            "version": "2.8.0", "status": "ready", "webhookSignature": "enforced",
             "conversationRelay": {"path": "/ws/relay", "status": "registered", "simulator": "disabled"},
             "voiceSdk": "configured", "llm": {"requested": provider, "active": provider, "status": "configured"},
             "sqlite": {"write": "ok"}, "sms": "configured", "erTransfer": "configured",

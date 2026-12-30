@@ -231,6 +231,8 @@ export interface VoiceTelemetry {
   turns: VoiceTurn[];
   bargeIns: { agentEntryId: number; bargeInCutoverMs: number; rolledBackChars: number }[];
   heardOnlyRollbackCount: number;
+  errorRecoveryCount?: number;
+  errorRecoveries?: { agentEntryId: number; code: number | null; reason: string; recoveryMs: number }[];
   summary: Record<VoiceMetric, { count: number; p50: number | null; p95: number | null }>;
 }
 

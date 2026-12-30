@@ -749,6 +749,11 @@ export default function App() {
         owners={[snap?.pet?.owner, c?.owner]}
         tonesMuted={tonesMuted}
         onToggleTones={toggleTones}
+        canGlitch={line === "live" && via === "sim"}
+        onSimulateGlitch={() => {
+          cutIn();
+          relay.current?.error("Simulated STT line dropout", 64101);
+        }}
       />
       <ToxinGuide
         open={guide}

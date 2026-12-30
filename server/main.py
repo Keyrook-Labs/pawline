@@ -452,7 +452,32 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         session.add_system(f"Barge-in: rolled back {chars} unread characters")
                     await hub.publish(session)
                 elif typ == "error":
-                    session.add_system(f"Twilio error: {msg.get('description', 'unknown')}")
+                    raw_desc = str(msg.get("description") or "line glitch")
+                    safe_desc = re.sub(r"https?://\S+|\+?[0-9]{7,15}|(?:AC|CA|VX|SK)[0-9a-fA-F]{24,}", "[redacted]", raw_desc)[:120]
+                    code = msg.get("code") if isinstance(msg.get("code"), int) else None
+                    session.add_system(f"Twilio error: {safe_desc}")
+                    now_mono = timer()
+                    can_recover = (
+                        session.status == "active"
+                        and (now_mono - session.last_error_recovery_at) >= 3.0
+                        and session.consecutive_error_recoveries < 3
+                    )
+                    if can_recover:
+                        session.last_error_recovery_at = now_mono
+                        session.consecutive_error_recoveries += 1
+                        recovery = (
+                            "Perdón, se cortó un segundo la línea. Sigo con usted: repítame eso, o marque su PIN de cuatro dígitos en el teclado."
+                            if session.is_spanish
+                            else "Sorry, the line broke up for a second. I'm still with you—please repeat that, or key your four-digit clinic PIN on the keypad."
+                        )
+                        entry = session.add_agent(recovery)
+                        await send(ws, session, {"type": "text", "token": recovery, "last": True, "lang": session.language})
+                        session.voice_telemetry.error_recoveries.append({
+                            "agentEntryId": entry["id"],
+                            "code": code,
+                            "reason": safe_desc,
+                            "recoveryMs": elapsed_ms(received, timer()),
+                        })
                     await hub.publish(session)
                 else:
                     await hub.publish(session)

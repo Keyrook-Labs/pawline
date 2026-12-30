@@ -1,11 +1,13 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-**v2.7.0** · Twilio Voice AI Hackathon · Track 1, Wave 12.
+**v2.8.0** · Twilio Voice AI Hackathon · Track 1, Wave 13.
 
 [Open the 30-second judge walkthrough](JUDGE.md).
 
 ![Pawline triage console after Biscuit's barge-in: Rev 2 critical escalation, the vet pressed 1 and accepted, the labelled demo ER directory and what changed since Rev 1](docs/screenshot-console.png)
+
+![Pawline Protocol Inspector after clicking Test Line Glitch: inbound Twilio ConversationRelay error frame 64101 redacted, bilingual EN/ES recovery spoken with DTMF clinic PIN fallback, and telemetry recovery counter updated](docs/screenshot-glitch-recovery.png)
 
 It is 11:30 PM. A caller says *"Biscuit just ate three bars of 70% dark chocolate!"*
 A receptionist can't do `mg/kg` toxicology in their head, and a generic chatbot will guess. Pawline:
@@ -27,6 +29,10 @@ before any question about weight or amount.
 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
+
+## What's new in v2.8.0
+
+- **Graceful ConversationRelay Error-Frame Recovery & 1-Click Glitch Drill.** Inbound Twilio ConversationRelay `{"type": "error"}` frames (such as STT/TTS mid-call dropouts) no longer leave a panicked pet owner in dead air: the server scrubs URLs/phones/Twilio SIDs from the error description, speaks an immediate bilingual recovery prompt in the active call language (`en-US` or `es-US`) with a keypad clinic-PIN fallback, enforces a 3-second anti-storm cooldown (capped at 3 consecutive recoveries before next speech/DTMF turn), records `errorRecoveryCount` in `voiceTelemetry` and audit exports, and exposes a 1-click **Test Line Glitch** drill (`#sim-line-glitch`) inside the Protocol Inspector.
 
 ## What's new in v2.7.0
 
