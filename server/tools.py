@@ -741,7 +741,10 @@ def tool_schemas_openai() -> list[dict]:
     return [{"type": "function", "function": t} for t in TOOL_SCHEMAS]
 
 
-def compact(result: dict) -> str:
+def model_tool_result(result: dict) -> dict:
     """Trim bulky fields before handing a tool result back to an LLM."""
-    slim = {k: v for k, v in result.items() if k not in {"bands", "disclaimer", "formula", "checklist", "sources"}}
-    return json.dumps(slim, default=str)[:3000]
+    return {k: v for k, v in result.items() if k not in {"bands", "disclaimer", "formula", "checklist", "sources"}}
+
+
+def compact(result: dict) -> str:
+    return json.dumps(model_tool_result(result), default=str)[:3000]

@@ -1693,12 +1693,12 @@ def test_reference_api_needs_no_console_key_and_opens_no_session(tmp_path, clock
     assert app.state.registry.latest() is None
 
 
-def test_server_and_web_package_are_version_2_10_0(client):
-    assert client.get("/api/health").json()["version"] == "2.10.0"
+def test_server_and_web_package_are_version_2_12_0(client):
+    assert client.get("/api/health").json()["version"] == "2.12.0"
     for name in ("package.json", "package-lock.json"):
         package = json.loads((DEMO_TS.parents[2] / name).read_text(encoding="utf-8"))
-        assert package["version"] == "2.10.0"
-        assert package.get("packages", {}).get("", package)["version"] == "2.10.0"
+        assert package["version"] == "2.12.0"
+        assert package.get("packages", {}).get("", package)["version"] == "2.12.0"
 
 
 # =============================================================== v2.7 voice telemetry and preflight
@@ -1820,16 +1820,16 @@ def test_preflight_demo_is_deterministic_and_write_probe_leaves_no_rows(client):
     assert first.status_code == 200 and first.content == second.content
     assert first.headers["cache-control"] == "no-store"
     assert first.json() == {
-        "version": "2.10.0", "status": "demo", "webhookSignature": "disabled",
+        "version": "2.12.0", "status": "demo", "webhookSignature": "disabled",
         "conversationRelay": {"path": "/ws/relay", "status": "registered", "simulator": "enabled"},
-        "voiceSdk": "demo", "llm": {"requested": "mock", "active": "mock", "status": "demo"},
+        "voiceSdk": "demo", "llm": {"requested": "auto", "active": "mock", "status": "demo"},
         "sqlite": {"write": "ok"}, "sms": "demo", "erTransfer": "fallback",
     }
     assert not db.conn.in_transaction
     assert [tuple(r) for r in db.conn.execute("SELECT * FROM counters")] == rows_before
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "gemini"])
 def test_preflight_reports_only_fixed_statuses_even_with_all_live_secrets(tmp_path, provider):
     private = {
         "twilio_account_sid": "AC" + "a" * 32, "twilio_auth_token": "authTokenFixture-DoNotEcho",
@@ -1837,6 +1837,7 @@ def test_preflight_reports_only_fixed_statuses_even_with_all_live_secrets(tmp_pa
         "twilio_twiml_app_sid": "AP" + "c" * 32, "twilio_from_number": "+12065550123",
         "er_vet_number": "+12065550124", "openai_api_key": "openaiFixture-DoNotEcho",
         "anthropic_api_key": "anthropicFixture-DoNotEcho", "console_api_key": "consoleFixture-DoNotEcho",
+        "gemini_api_key": "geminiFixture-DoNotEcho", "gemini_model": "gemini-private-model",
         "public_base_url": "https://privateFixture-DoNotEcho.example",
         "openai_model": "openai-private-model", "anthropic_model": "anthropic-private-model",
     }
@@ -1846,7 +1847,7 @@ def test_preflight_reports_only_fixed_statuses_even_with_all_live_secrets(tmp_pa
         response = c.get("/api/preflight?token=never-echo-query", headers={"x-console-api-key": "never-echo-header"})
         assert response.status_code == 200
         assert response.json() == {
-            "version": "2.10.0", "status": "ready", "webhookSignature": "enforced",
+            "version": "2.12.0", "status": "ready", "webhookSignature": "enforced",
             "conversationRelay": {"path": "/ws/relay", "status": "registered", "simulator": "disabled"},
             "voiceSdk": "configured", "llm": {"requested": provider, "active": provider, "status": "configured"},
             "sqlite": {"write": "ok"}, "sms": "configured", "erTransfer": "configured",
@@ -1856,7 +1857,9 @@ def test_preflight_reports_only_fixed_statuses_even_with_all_live_secrets(tmp_pa
         assert c.post("/twiml/voice").status_code == 403
 
 
-@pytest.mark.parametrize("provider,requested", [("anthropic", "anthropic"), ("opaque-secret-value", "unsupported")])
+@pytest.mark.parametrize("provider,requested", [
+    ("anthropic", "anthropic"), ("openai", "openai"), ("gemini", "gemini"), ("opaque-secret-value", "unsupported"),
+])
 def test_preflight_reports_missing_credentials_and_real_sqlite_write_failure(tmp_path, provider, requested):
     app = create_app(make_settings(tmp_path, validate_signature=True, llm_provider=provider,
                                    twilio_account_sid="AC" + "a" * 32))

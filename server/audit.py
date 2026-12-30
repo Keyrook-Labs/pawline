@@ -2,7 +2,7 @@
 transfer and SBAR fields.
 
 Redaction happens here, so the downloaded file is clean whoever asked for it. PINs, owner names, phone numbers, emails,
-street addresses, Twilio SIDs (CallSid included) and API keys are masked; settings and credentials are never read.
+street addresses, Twilio SIDs (CallSid included) and API keys are masked before export.
 Clinic addresses stay, since they are where the pet is going. Invisible characters are removed before matching, so they
 cannot split a number or a key past the patterns.
 """
@@ -38,6 +38,8 @@ HIDDEN_RE = re.compile(
     "\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb"
     "\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
 )
+GEMINI_KEY_RE = re.compile(r"AIza[A-Za-z0-9_-]{35,}")
+GEMINI_KEY_FIELDS = {"geminiapikey", "xgoogapikey"}
 
 _SEP = r"[\s,.-]{0,2}"
 _WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|cero|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)"
@@ -120,6 +122,30 @@ _NON_NAME_WORDS = frozenset({
 
 def _iso(at: float) -> str:
     return datetime.fromtimestamp(at, tz=timezone.utc).isoformat(timespec="milliseconds")
+
+
+def scrub_gemini_credentials(value: Any, api_key: str | None = None) -> Any:
+    """Mask Google API keys in text and credentials in named JSON fields."""
+    def scrub_text(text: str) -> str:
+        if api_key:
+            text = text.replace(api_key, MASK)
+        folded = unicodedata.normalize("NFKC", HIDDEN_RE.sub("", text))
+        masked = GEMINI_KEY_RE.sub(MASK, folded)
+        if api_key:
+            masked = masked.replace(api_key, MASK)
+        return masked if masked != folded else text
+
+    def walk(item: Any) -> Any:
+        if isinstance(item, str):
+            return scrub_text(item)
+        if isinstance(item, dict):
+            return {scrub_text(k): MASK if re.sub(r"[-_]", "", k.lower()) in GEMINI_KEY_FIELDS
+                    else walk(v) for k, v in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [walk(v) for v in item]
+        return item
+
+    return walk(value)
 
 
 def redact_partial_prompt(text: str, session_id: str) -> str | None:
@@ -206,7 +232,7 @@ def _mask(text: str, pins: set[str], glued: bool, names: list[re.Pattern[str]], 
 
 
 def redact(value: Any, pins: set[str], key: str | None = None, *, names: Iterable[str] = (),
-           public: Iterable[str] = PUBLIC_ADDRESSES, ids: Iterable[str] = ()) -> Any:
+           public: Iterable[str] = PUBLIC_ADDRESSES, ids: Iterable[str] = (), gemini_key: str | None = None) -> Any:
     names, public = tuple(names), frozenset(public)
     compiled = {False: name_patterns(names, False), True: name_patterns(names, True)}
     ids = tuple(sorted((i for i in ids if i and len(i) >= 8), key=len, reverse=True))
@@ -241,7 +267,7 @@ def redact(value: Any, pins: set[str], key: str | None = None, *, names: Iterabl
             return masked
         return text
 
-    return walk(value, key)
+    return walk(scrub_gemini_credentials(value, gemini_key), key)
 
 
 def owner_names(s: CallSession, on_file: Iterable[str] = ()) -> set[str]:
@@ -288,7 +314,7 @@ def _sbar(s: CallSession) -> dict | None:
 
 
 def build_audit(s: CallSession, engine: str, now: float, owners: Iterable[str] = (),
-                clinic_addresses: Iterable[str] = ()) -> dict:
+                clinic_addresses: Iterable[str] = (), *, gemini_key: str | None = None) -> dict:
     frames, tools = list(s.frames), list(s.tools)
     first = frames[0]["at"] if frames else 0.0
     dropped = s.frames_seen - len(frames)
@@ -336,4 +362,4 @@ def build_audit(s: CallSession, engine: str, now: float, owners: Iterable[str] =
     public |= {r["data"].get("erClinicAddress") for r in s.revisions if r["data"].get("erClinicAddress")}
     setup_ids = [f["data"].get(k) for f in frames if f["data"].get("type") == "setup" for k in ("callSid", "sessionId")]
     ids = [s.session_id, *(str(i) for i in setup_ids if i)]
-    return redact(export, entered_pins(s), names=owner_names(s, owners), public=public, ids=ids)
+    return redact(export, entered_pins(s), names=owner_names(s, owners), public=public, ids=ids, gemini_key=gemini_key)

@@ -24,7 +24,9 @@ from pydantic import BaseModel
 from . import __version__, reference
 from . import directory as clinics_dir
 from . import handoff as transfer
-from .audit import PUBLIC_ADDRESSES, build_audit, entered_pins, owner_names, redact, redact_partial_prompt
+from .audit import (
+    PUBLIC_ADDRESSES, build_audit, entered_pins, owner_names, redact, redact_partial_prompt, scrub_gemini_credentials,
+)
 from .config import Settings, load_settings
 from .db import Database
 from .llm import AgentTurn, BaseEngine, make_engine
@@ -444,6 +446,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                     continue
                 if not isinstance(msg, dict):
                     continue
+                msg = scrub_gemini_credentials(msg, settings.gemini_api_key)
                 typ = msg.get("type")
                 if typ == "setup":
                     requested = msg.get("callSid") or msg.get("sessionId")
@@ -504,7 +507,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         timing = TurnTiming("speech", received, timer)
                         session.add_caller(text, msg.get("lang"))
                         await hub.publish(session)
-                        turn = await asyncio.to_thread(engine.handle_prompt, session, text, runner(session, store, timing))
+                        turn = await engine.handle_prompt_async(session, text, runner(session, store, timing))
                         await apply_turn(ws, session, turn, timing)
                     elif had_partial:
                         await hub.publish(session)
@@ -624,10 +627,11 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         signature = ("disabled" if not settings.validate_signature else
                      "enforced" if settings.twilio_auth_token else "missing-auth-token")
         relay_registered = any(isinstance(route, APIWebSocketRoute) and route.path == RELAY_PATH for route in app.routes)
-        provider = settings.llm_provider or "mock"
-        if provider not in {"mock", "anthropic", "openai"}:
-            provider = "unsupported"
-        llm_status = "demo" if provider == "mock" else "configured" if provider == engine.name else "fallback"
+        provider = settings.requested_llm_provider
+        if engine.name != "mock":
+            llm_status = "configured"
+        else:
+            llm_status = "demo" if provider in {"mock", "auto"} else "fallback"
         writable = db.write_healthy()
         degraded = not (writable and relay_registered) or signature == "missing-auth-token" or llm_status == "fallback"
         return JSONResponse({
@@ -760,7 +764,8 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
     def audit_log(session_id: str, request: Request) -> Response:
         s = readable_session(session_id, request)
         export = build_audit(s, engine.name, clock(), owners=db.owner_names(),
-                             clinic_addresses=[c["address"] for c in clinic_directory])
+                             clinic_addresses=[c["address"] for c in clinic_directory],
+                             gemini_key=settings.gemini_api_key)
         body = json.dumps(export, default=str, ensure_ascii=False, indent=2)
         filename = f"pawline-audit-{(s.case or {}).get('caseId') or 'session'}.json"
         return Response(content=body, media_type="application/json",

@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+LLM_PROVIDERS = ("mock", "auto", "anthropic", "openai", "gemini")
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
 
 def _bool(value: str | None, default: bool = False) -> bool:
@@ -18,7 +20,7 @@ def _bool(value: str | None, default: bool = False) -> bool:
 @dataclass
 class Settings:
     db_path: str = str(ROOT / "data" / "pawline.db")
-    llm_provider: str = "mock"
+    llm_provider: str = "auto"
     public_base_url: str | None = None
     validate_signature: bool = False
     allow_simulator: bool = True
@@ -44,10 +46,17 @@ class Settings:
     anthropic_model: str = "claude-haiku-4-5"
     openai_api_key: str | None = None
     openai_model: str = "gpt-4.1-mini"
+    gemini_api_key: str | None = field(default=None, repr=False)
+    gemini_model: str = DEFAULT_GEMINI_MODEL
 
     voice_en: str = "en-US-Neural2-F"
     voice_es: str = "es-US-Neural2-A"
     static_dir: str = str(ROOT / "web" / "dist")
+
+    @property
+    def requested_llm_provider(self) -> str:
+        provider = self.llm_provider.strip().lower() or "auto"
+        return provider if provider in LLM_PROVIDERS else "unsupported"
 
     @property
     def sms_configured(self) -> bool:
@@ -72,7 +81,7 @@ def load_settings() -> Settings:
     origins = [o.strip().rstrip("/") for o in (env("ALLOWED_ORIGINS") or "").split(",") if o.strip()]
     return Settings(
         db_path=env("PAWLINE_DB_PATH") or str(ROOT / "data" / "pawline.db"),
-        llm_provider=(env("LLM_PROVIDER") or "mock").strip().lower(),
+        llm_provider=(env("LLM_PROVIDER") or "").strip().lower() or "auto",
         public_base_url=(env("PUBLIC_BASE_URL") or "").rstrip("/") or None,
         validate_signature=_bool(env("TWILIO_VALIDATE_SIGNATURE"), False),
         allow_simulator=_bool(env("ALLOW_SIMULATOR"), True),
@@ -89,9 +98,11 @@ def load_settings() -> Settings:
         twilio_from_number=env("TWILIO_FROM_NUMBER") or None,
         er_vet_number=env("ER_VET_NUMBER") or None,
         clinic_directory=env("PAWLINE_CLINIC_DIRECTORY_JSON") or None,
-        anthropic_api_key=env("ANTHROPIC_API_KEY") or None,
+        anthropic_api_key=(env("ANTHROPIC_API_KEY") or "").strip() or None,
         anthropic_model=env("ANTHROPIC_MODEL") or "claude-haiku-4-5",
-        openai_api_key=env("OPENAI_API_KEY") or None,
+        openai_api_key=(env("OPENAI_API_KEY") or "").strip() or None,
         openai_model=env("OPENAI_MODEL") or "gpt-4.1-mini",
+        gemini_api_key=(env("GEMINI_API_KEY") or "").strip() or None,
+        gemini_model=(env("GEMINI_MODEL") or "").strip() or DEFAULT_GEMINI_MODEL,
         static_dir=env("PAWLINE_STATIC_DIR") or str(ROOT / "web" / "dist"),
     )

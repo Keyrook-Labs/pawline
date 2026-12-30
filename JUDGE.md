@@ -1,4 +1,4 @@
-# PAWLINE v2.10.0 · 30-second judge fast path
+# PAWLINE v2.12.0 · 30-second judge fast path
 
 Twilio Voice AI Hackathon · Track 1, Wave 15
 

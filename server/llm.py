@@ -1,8 +1,9 @@
 """Conversation engines.
 
-``mock``      deterministic slot-filling triage engine (default; works fully offline)
+``mock``      deterministic slot-filling triage engine (works fully offline)
 ``anthropic`` Claude (claude-haiku-4-5) with native tool use
 ``openai``    GPT (gpt-4.1-mini) with function calling
+``gemini``    Google Gemini with native function calling
 
 All engines call the same audited tools; dose maths is never delegated to a model.
 Real-model engines fall back to the mock engine for a turn if the API fails.
@@ -10,6 +11,7 @@ Real-model engines fall back to the mock engine for a turn if the API fails.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -21,9 +23,10 @@ import httpx
 
 from . import directory as clinics_dir
 from . import toxicology as tx
+from .audit import scrub_gemini_credentials
 from .config import Settings
 from .session import CallSession
-from .tools import ToolRunner, compact, tool_schemas_anthropic, tool_schemas_openai
+from .tools import TOOL_SCHEMAS, ToolRunner, compact, model_tool_result, tool_schemas_anthropic, tool_schemas_openai
 
 log = logging.getLogger("pawline.llm")
 
@@ -904,14 +907,18 @@ class BaseEngine:
 
     def complete_transfer(self, s: CallSession, tools: ToolRunner) -> AgentTurn:
         """Warm-transfer a case that was held for one exposure-history question."""
-        turn = AgentTurn()
         case = s.case or {}
-        species = case.get("species") or "cat"
         reason = {
             tx.TRUE_LILY: "CRITICAL_ER feline true-lily exposure",
             tx.VALLEY_LILY: "CRITICAL_ER lily of the valley exposure",
         }.get(case.get("toxin"), "confirm the exposure with the caller")
         res = tools.call("escalate_er_vet_handoff", {"reason": reason})
+        return self.transfer_reply(s, res.get("handoffData"))
+
+    def transfer_reply(self, s: CallSession, handoff_data: dict | None) -> AgentTurn:
+        turn = AgentTurn()
+        case = s.case or {}
+        species = case.get("species") or s.slots.species or "pet"
         go = Route(s, case).go
         if s.is_spanish:
             turn.say(f"De acuerdo. {go} y no le provoque el vómito. Le estoy conectando ahora con el veterinario de "
@@ -919,7 +926,7 @@ class BaseEngine:
         else:
             turn.say(f"Okay. {go}, and don't make your {species} vomit on the way. I'm connecting you to the on-call "
                      "emergency vet right now. Please stay on the line.")
-        turn.end(res.get("handoffData"))
+        turn.end(handoff_data)
         return turn
 
     def greeting(self, s: CallSession) -> str:
@@ -929,15 +936,21 @@ class BaseEngine:
         )
 
     def handle_prompt(self, s: CallSession, text: str, tools: ToolRunner) -> AgentTurn:
+        turn, switched = self._prepare_prompt(s, text)
+        turn.actions.extend(self.respond(s, text, tools, switched=switched).actions)
+        return turn
+
+    async def handle_prompt_async(self, s: CallSession, text: str, tools: ToolRunner) -> AgentTurn:
+        return await asyncio.to_thread(self.handle_prompt, s, text, tools)
+
+    def _prepare_prompt(self, s: CallSession, text: str) -> tuple[AgentTurn, bool]:
         turn = AgentTurn()
         switched = detect_language_switch(text, s.language)
         if switched:
             s.language = switched
             turn.language(switched)
         self.guard_species(s, text)
-        inner = self.respond(s, text, tools, switched=bool(switched))
-        turn.actions.extend(inner.actions)
-        return turn
+        return turn, bool(switched)
 
     def guard_species(self, s: CallSession, text: str) -> None:
         """A record describes one animal: never score a cat with a dog's weight and thresholds, or the reverse.
@@ -1823,29 +1836,35 @@ def _scrub_unscheduled_callback_promise(text: str, es: bool) -> str:
 class _ModelEngine(MockTriageEngine):
     max_rounds = 6
 
-    def __init__(self, settings: Settings, clock: Callable[[], float] = time.time, client: httpx.Client | None = None):
+    def __init__(self, settings: Settings, clock: Callable[[], float] = time.time):
         super().__init__(clock)
         self.settings = settings
-        self.client = client or httpx.Client(timeout=20)
 
     def system(self, s: CallSession) -> str:
         return SYSTEM_PROMPT.format(
             language_name="Spanish" if s.is_spanish else "English", state=_state_for_llm(s)
         )
 
-    def respond(self, s: CallSession, text: str, tools: ToolRunner, switched: bool = False) -> AgentTurn:
+    def _use_deterministic_turn(self, s: CallSession, text: str) -> bool:
         p = parse_utterance(text)
         low = text.lower()
         unlisted = any(not _negated(low, m.start()) for m in UNLISTED_POISON_RE.finditer(low))
         # Never wait on a model for a life-threatening sign, unlisted poison, or tablet strength multiplication.
-        if (s.handoff is None and (p.symptoms & tx.CRITICAL_SIGNS or p.bulk or unlisted)) or p.size is not None:
-            return super().respond(s, text, tools, switched)
-        handoff_before, owed = s.handoff, s.transfer_pending
-        try:
-            reply = self._run(s, tools)
-        except Exception as exc:  # degrade gracefully, never drop the caller
-            log.warning("%s engine failed, using deterministic fallback: %s", self.name, exc)
-            return super().respond(s, text, tools, switched)
+        return bool((s.handoff is None and (p.symptoms & tx.CRITICAL_SIGNS or p.bulk or unlisted)) or p.size is not None)
+
+    def _model_fallback(self, s: CallSession, text: str, tools: ToolRunner, switched: bool,
+                        handoff_before: dict | None, error: Exception) -> AgentTurn:
+        # Provider exceptions may include credential-bearing requests or response bodies.
+        if isinstance(error, httpx.HTTPStatusError):
+            log.warning("%s returned HTTP %d, using deterministic fallback", self.name, error.response.status_code)
+        else:
+            log.warning("%s engine failed, using deterministic fallback", self.name)
+        if s.handoff is not None and s.handoff is not handoff_before:
+            return self.transfer_reply(s, s.handoff["handoffData"])
+        return super().respond(s, text, tools, switched)
+
+    def _model_reply(self, s: CallSession, tools: ToolRunner, reply: str,
+                     handoff_before: dict | None, owed: bool) -> AgentTurn:
         reply = _scrub_unscheduled_callback_promise(reply.strip(), s.is_spanish)
         turn = AgentTurn()
         turn.say(reply or ("Un momento, por favor." if s.is_spanish else "One moment, please."))
@@ -1860,11 +1879,27 @@ class _ModelEngine(MockTriageEngine):
     def _history(self, s: CallSession) -> list[dict]:
         return [m for m in s.history[-16:] if m["content"]]
 
+
+class _SyncModelEngine(_ModelEngine):
+    def __init__(self, settings: Settings, clock: Callable[[], float] = time.time, client: httpx.Client | None = None):
+        super().__init__(settings, clock)
+        self.client = client or httpx.Client(timeout=20)
+
+    def respond(self, s: CallSession, text: str, tools: ToolRunner, switched: bool = False) -> AgentTurn:
+        if self._use_deterministic_turn(s, text):
+            return super().respond(s, text, tools, switched)
+        handoff_before, owed = s.handoff, s.transfer_pending
+        try:
+            reply = self._run(s, tools)
+        except Exception as exc:  # degrade gracefully, never drop the caller
+            return self._model_fallback(s, text, tools, switched, handoff_before, exc)
+        return self._model_reply(s, tools, reply, handoff_before, owed)
+
     def _run(self, s: CallSession, tools: ToolRunner) -> str:
         raise NotImplementedError
 
 
-class AnthropicEngine(_ModelEngine):
+class AnthropicEngine(_SyncModelEngine):
     name = "anthropic"
 
     def _run(self, s: CallSession, tools: ToolRunner) -> str:
@@ -1893,7 +1928,7 @@ class AnthropicEngine(_ModelEngine):
         raise RuntimeError("tool loop did not converge")
 
 
-class OpenAIEngine(_ModelEngine):
+class OpenAIEngine(_SyncModelEngine):
     name = "openai"
 
     def _run(self, s: CallSession, tools: ToolRunner) -> str:
@@ -1923,12 +1958,101 @@ class OpenAIEngine(_ModelEngine):
         raise RuntimeError("tool loop did not converge")
 
 
+class GeminiEngine(_ModelEngine):
+    name = "gemini"
+    turn_timeout = 20.0
+
+    def __init__(self, settings: Settings, clock: Callable[[], float] = time.time, client: httpx.AsyncClient | None = None):
+        super().__init__(settings, clock)
+        self.client = client
+
+    def respond(self, s: CallSession, text: str, tools: ToolRunner, switched: bool = False) -> AgentTurn:
+        return asyncio.run(self._respond_async(s, text, tools, switched))
+
+    async def handle_prompt_async(self, s: CallSession, text: str, tools: ToolRunner) -> AgentTurn:
+        turn, switched = self._prepare_prompt(s, text)
+        turn.actions.extend((await self._respond_async(s, text, tools, switched)).actions)
+        return turn
+
+    async def _respond_async(self, s: CallSession, text: str, tools: ToolRunner, switched: bool) -> AgentTurn:
+        if self._use_deterministic_turn(s, text):
+            return await asyncio.to_thread(super().respond, s, text, tools, switched)
+        handoff_before, owed = s.handoff, s.transfer_pending
+        try:
+            if self.client is None:
+                async with httpx.AsyncClient(timeout=self.turn_timeout) as client:
+                    reply = await self._run_async(client, s, tools)
+            else:
+                reply = await self._run_async(self.client, s, tools)
+        except Exception as exc:  # keep clinical fallback and any already-prepared handoff on the line
+            return await asyncio.to_thread(self._model_fallback, s, text, tools, switched, handoff_before, exc)
+        return await asyncio.to_thread(self._model_reply, s, tools, reply, handoff_before, owed)
+
+    async def _run_async(self, client: httpx.AsyncClient, s: CallSession, tools: ToolRunner) -> str:
+        model = self.settings.gemini_model.removeprefix("models/")
+        if ".." in model or not re.fullmatch(r"[a-zA-Z0-9._-]+", model):
+            raise ValueError("invalid Gemini model name")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        api_key = self.settings.gemini_api_key or ""
+        history = self._history(s)
+        first_user = next((i for i, message in enumerate(history) if message["role"] == "user"), len(history))
+        contents = [{"role": "user" if message["role"] == "user" else "model",
+                     "parts": [{"text": scrub_gemini_credentials(message["content"], api_key)}]}
+                    for message in history[first_user:]]
+        payload = {
+            "systemInstruction": {"parts": [{"text": scrub_gemini_credentials(self.system(s), api_key)}]},
+            "contents": contents,
+            "tools": [{"functionDeclarations": [
+                {"name": tool["name"], "description": tool["description"], "parametersJsonSchema": tool["parameters"]}
+                for tool in TOOL_SCHEMAS
+            ]}],
+            "generationConfig": {"temperature": 0.2},
+        }
+        deadline = asyncio.get_running_loop().time() + self.turn_timeout
+        for _ in range(self.max_rounds):
+            async with asyncio.timeout_at(deadline):
+                response = await client.post(url, headers={"x-goog-api-key": api_key}, json=payload)
+            response.raise_for_status()
+            candidate = response.json()["candidates"][0]
+            if candidate.get("finishReason", "STOP") != "STOP":
+                raise RuntimeError("Gemini did not complete the response")
+            content = candidate["content"]
+            parts = content["parts"]
+            calls = [part["functionCall"] for part in parts if "functionCall" in part]
+            if not calls:
+                reply = "".join(part.get("text", "") for part in parts if not part.get("thought")).strip()
+                if reply:
+                    return scrub_gemini_credentials(reply, api_key)
+                raise RuntimeError("Gemini returned no spoken reply")
+            # The original model parts preserve Google's function-call signatures for the follow-up request.
+            contents.append({**content, "role": "model"})
+            results = []
+            for call in calls:
+                name = call["name"]
+                args = call.get("args", {})
+                if not isinstance(args, dict) or not any(name == tool["name"] for tool in TOOL_SCHEMAS):
+                    raise ValueError("invalid Gemini function call")
+                result = await asyncio.to_thread(tools.call, name, scrub_gemini_credentials(args, api_key))
+                function_response = {"name": name, "response": scrub_gemini_credentials(model_tool_result(result), api_key)}
+                if "id" in call:
+                    function_response["id"] = call["id"]
+                results.append({"functionResponse": function_response})
+            contents.append({"role": "user", "parts": results})
+        raise RuntimeError("tool loop did not converge")
+
+
 def make_engine(settings: Settings, clock: Callable[[], float] = time.time) -> BaseEngine:
-    provider = settings.llm_provider
-    if provider == "anthropic" and settings.anthropic_api_key:
-        return AnthropicEngine(settings, clock)
-    if provider == "openai" and settings.openai_api_key:
-        return OpenAIEngine(settings, clock)
-    if provider not in {"mock", ""}:
+    provider = settings.requested_llm_provider
+    providers = {
+        "anthropic": (AnthropicEngine, settings.anthropic_api_key),
+        "openai": (OpenAIEngine, settings.openai_api_key),
+        "gemini": (GeminiEngine, settings.gemini_api_key),
+    }
+    for name, (engine, key) in providers.items():
+        if provider in {name, "auto"} and key and key.strip():
+            return engine(settings, clock)
+    if provider == "unsupported":
+        log.warning("Unsupported LLM_PROVIDER; using the deterministic mock engine")
+    elif provider in providers:
         log.warning("LLM_PROVIDER=%s without an API key; using the deterministic mock engine", provider)
     return MockTriageEngine(clock)

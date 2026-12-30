@@ -91,9 +91,16 @@ case, directory and vet transfer. Browser simulator calls never appear in this v
 ```bash
 LLM_PROVIDER=anthropic ANTHROPIC_API_KEY=…   # claude-haiku-4-5
 LLM_PROVIDER=openai    OPENAI_API_KEY=…      # gpt-4.1-mini
+LLM_PROVIDER=gemini    GEMINI_API_KEY=…      # gemini-2.5-flash by default
 ```
 
-Dose maths stays deterministic either way; API failures fall back to the mock engine for that turn.
+`LLM_PROVIDER=auto` is the default and selects the first configured key in Anthropic, OpenAI, Gemini order. With no
+keys, Pawline runs the deterministic `mock` engine. Use `LLM_PROVIDER=mock` to force offline mode. An explicit live
+provider with a missing key also uses `mock` and reports `fallback` in `GET /api/preflight`.
+
+Dose calculations stay deterministic, and API failures fall back to the mock engine for that turn. `GEMINI_MODEL`
+overrides the model ID. Google currently routes `gemini-2.5-flash` requests to `gemini-3.5-flash-lite`.
+[Google Gemini deprecations](https://ai.google.dev/gemini-api/docs/deprecations#gemini-2.5-flash-models)
 
 ## Checklist
 

@@ -1,7 +1,7 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-**v2.11.0** · Twilio Voice AI Hackathon · Track 1.
+**v2.12.0** · Twilio Voice AI Hackathon · Track 1.
 
 [Open the 30-second judge walkthrough](JUDGE.md).
 
@@ -33,6 +33,12 @@ before any question about weight or amount.
 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
+
+## What's new in v2.12.0
+
+- **Native Gemini function calling.** Set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY` to use Gemini with Pawline's six audited clinical tools. Dose calculations stay deterministic, and a provider failure falls back to the offline engine for that turn.
+- **Automatic provider selection.** With `LLM_PROVIDER=auto` or unset, Pawline uses the first configured key in this order: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`. With no keys it runs the deterministic demo. Set `LLM_PROVIDER=mock` to keep calls offline even when keys are present.
+- **Preflight reports the requested provider, the active engine, and its configuration status.** An explicit provider with a missing key reports `fallback` and runs `mock`. Auto mode without keys reports `demo`. Preflight checks local configuration without calling the model or exposing credentials. [Provider setup](docs/DEPLOY_TWILIO.md#7-optional-real-llm)
 
 ## What's new in v2.10.0
 
@@ -186,8 +192,8 @@ vet accepting. Switching case while a replay is on screen plays the other one. O
 - Each replay gets a fresh `SIM-DEMO-…` session with an in-memory database. It writes no case, audit row, SMS or PIN
   counter to the real database, uses no case number and never appears on the operator's `live` feed. Real calls ignore
   `demo=`.
-- The replays are written for, and tested with, the default `mock` engine. A real model engine words and times its own
-  turns.
+- The replays are written for, and tested with, the deterministic `mock` engine. Auto mode selects it when no model
+  keys are present. A real model engine words and times its own turns.
 - Line tones (ring, keypad, handoff chime) are WebAudio oscillators and stay silent until you click or press a key.
   Switch them off in the Protocol Inspector. **OS Voice** is off unless you turn it on.
 
