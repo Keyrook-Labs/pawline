@@ -1,17 +1,21 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-**v2.13.2** · Twilio Voice AI Hackathon · Track 1 (`694/694` automated tests PASS: `446` pytest + `248` Vitest).
+**v2.14.0** · Twilio Voice AI Hackathon · Track 1 (`694/694` automated tests PASS: `446` pytest + `248` Vitest).
 
 [Open the 30-second judge walkthrough](JUDGE.md).
 
-![Pawline v2.13.2 Protocol Inspector: live Twilio Preflight readiness card and client-side WebCrypto SHA-256 self-verifying audit seal (SHA-256 … ✓) at 1280×800](docs/screenshot-audit-seal-v213.png)
+## Visual Showcase
 
-![Pawline v2.11 triage workbench: calibrated theobromine dose severity gauge, live voice latency waterfall, interactive ER map, and 3-tile case card](docs/screenshot-graphic-overhaul-v211.png)
+| Calibrated Toxicology Workbench & ER Map | 4-Stage ER Vet Whisper Bridge & SMS Care Card |
+| :---: | :---: |
+| ![Pawline v2.11 triage workbench: calibrated theobromine dose severity gauge, live voice latency waterfall, interactive ER map, and 3-tile case card](docs/screenshot-graphic-overhaul-v211.png) | ![Pawline v2.11 4-stage ER vet warm whisper bridge pipeline and SMS care card](docs/screenshot-handoff-stepper-v211.png) |
+| Deterministic `mg/kg` dose gauge, live voice latency waterfall, interactive ER bay map, and bilingual EN/ES DTMF keypad. | 4-stage warm vet transfer (`Relay → Dial ER → Whisper SBAR → Press-1 Bridge`), printable 1-page SBAR sheet, and SMS care card. |
 
-![Pawline v2.11 4-stage ER vet warm whisper bridge pipeline (Relay → Dial ER → Whisper SBAR → Press-1 Bridge) and SMS care card](docs/screenshot-handoff-stepper-v211.png)
-
-![Pawline Twilio ConversationRelay architecture: PSTN/Voice SDK, bidirectional /ws/relay loop, deterministic toxicology engine, SQLite WAL redaction, SMS care card, and Press-1 ER vet whisper bridge](docs/architecture-diagram.png)
+| Protocol Inspector · Preflight & WebCrypto `SHA-256` Verifier | Twilio ConversationRelay Architecture |
+| :---: | :---: |
+| ![Pawline Protocol Inspector: live Twilio Preflight readiness card, Export audit JSON and offline WebCrypto SHA-256 Verify seal](docs/screenshot-audit-seal-v213.png) | ![Pawline Twilio ConversationRelay architecture diagram](docs/architecture-diagram.png) |
+| Live `/api/preflight` checks, 1-click Glitch/Silence/Caption drills, redacted audit export, and **offline WebCrypto `Verify seal (.json)`** tamper detector. | PSTN / Voice SDK WebRTC ↔ bidirectional `/ws/relay` loop ↔ deterministic toxicology + SQLite WAL redaction. |
 
 ![Pawline Protocol Inspector after clicking Test Line Glitch: inbound Twilio ConversationRelay error frame 64101 redacted, bilingual EN/ES recovery spoken with DTMF clinic PIN fallback, and telemetry recovery counter updated](docs/screenshot-glitch-recovery.png)
 

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { downloadAuditLog } from "../lib/auditExport";
+import { formatSealCheckMessage, verifyAuditSeal } from "../lib/auditSeal";
 import type { Frame } from "../lib/types";
 
 export interface PreflightSnapshot {
@@ -70,6 +71,20 @@ export function Inspector(p: Props & { initialHideTokens?: boolean }) {
   const [preflight, setPreflight] = useState<PreflightSnapshot | null>(p.initialPreflight ?? null);
   const [preflightBusy, setPreflightBusy] = useState(false);
   const [hideTokens, setHideTokens] = useState(Boolean(p.initialHideTokens));
+  const verifyRef = useRef<HTMLInputElement | null>(null);
+
+  const onVerifyFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setExportMsg("Verifying SHA-256 seal…");
+    try {
+      const seal = await verifyAuditSeal(await file.text());
+      setExportMsg(formatSealCheckMessage(file.name, seal));
+    } catch (err) {
+      setExportMsg(`Verification failed: ${String(err)}`);
+    }
+  };
 
   const loadPreflight = useCallback(async () => {
     setPreflightBusy(true);
@@ -212,9 +227,21 @@ export function Inspector(p: Props & { initialHideTokens?: boolean }) {
               Test Live Caption
             </button>
           )}
+        </div>
+        <div className="drawer-audit-row">
           <button className="btn btn-mini" onClick={exportAudit} disabled={!p.sessionId} title="Export Audit Log (.json)">
             Export audit JSON
           </button>
+          <button
+            type="button"
+            id="verify-audit-seal"
+            className="btn btn-mini"
+            onClick={() => verifyRef.current?.click()}
+            title="Verify any exported Pawline audit JSON offline with WebCrypto SHA-256"
+          >
+            Verify seal (.json)
+          </button>
+          <input ref={verifyRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(e) => void onVerifyFile(e)} />
         </div>
         {p.partialPrompt && (
           <p className="inspector-partial" role="status" aria-label="Live redacted caption preview">

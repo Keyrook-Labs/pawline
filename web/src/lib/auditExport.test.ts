@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { auditFilenameFromHeader, auditLogUrl, downloadAuditLog } from "./auditExport";
-import { canonicalAuditJson, sha256Hex } from "./auditSeal";
+import { canonicalAuditJson, formatSealCheckMessage, sha256Hex, verifyAuditSeal } from "./auditSeal";
 
 describe("protocol inspector audit log export", () => {
   it("builds the session audit URL safely", () => {
@@ -63,5 +63,15 @@ describe("protocol inspector audit log export", () => {
     );
     expect(badRes.ok).toBe(true);
     expect(badRes.sealVerified).toBe(false);
+
+    const verifiedSeal = await verifyAuditSeal(sealed);
+    expect(verifiedSeal.status).toBe("verified");
+    expect(formatSealCheckMessage("pawline-audit-SEAL.json", verifiedSeal)).toContain("✓ (0 bytes tampered)");
+
+    const tamperedSeal = await verifyAuditSeal(tampered);
+    expect(tamperedSeal.status).toBe("mismatch");
+    expect(tamperedSeal.actual).toMatch(/^[0-9a-f]{64}$/);
+    expect(formatSealCheckMessage("pawline-audit-SEAL.json", tamperedSeal)).toContain("TAMPER DETECTED");
+    expect(formatSealCheckMessage("empty.json", await verifyAuditSeal("{}"))).toContain("No valid SHA-256");
   });
 });
