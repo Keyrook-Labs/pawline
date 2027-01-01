@@ -1013,7 +1013,7 @@ class MockTriageEngine(BaseEngine):
         sl = s.slots
         def facts() -> tuple:
             return (sl.toxin, sl.amount, sl.unit, sl.size, sl.species, sl.weight_kg, tuple(sorted(sl.symptoms)),
-                    tuple(sl.parts), tuple(sl.plants), sl.other_toxin)
+                    tuple(sl.parts), tuple(sl.plants), sl.other_toxin, tuple(sl.other_toxins))
 
         before = facts()
         if s.pet is None:
@@ -1031,10 +1031,10 @@ class MockTriageEngine(BaseEngine):
         # An 800 mg strength belongs to that drug: "actually it was Tylenol" starts over.
         if previous and sl.toxin and tx.TOXINS[previous].compound != tx.TOXINS[sl.toxin].compound:
             sl.size, sl.size_unit, sl.at_least = None, None, False
-        # Do not let an additive secondary lower-risk toxin overwrite the already-captured primary toxin dose.
+        # "Wait, he also ate two grapes" is flagged as a correction, but the two is not a new tablet count.
         secondary_only = (
             previous is not None and previous == sl.toxin and bool(p.other_toxins)
-            and sl.toxin not in p.other_toxins and not p.correction
+            and sl.toxin not in p.other_toxins and (not p.correction or p.other in sl.other_toxins)
             and sl.amount is not None
         )
         if not secondary_only:
@@ -1227,6 +1227,11 @@ class MockTriageEngine(BaseEngine):
     def note_toxins(self, s: CallSession, p: Parsed, low: str) -> None:
         """Remember what was named, so the scored exposure follows corrections and the animal."""
         sl = s.slots
+        # A model can score the first exposure via tools without running this parser.
+        if (p.other_toxins and not sl.other_toxins and sl.toxin in tx._NON_PLANT_PRIORITY
+                and s.case and s.case["species"] == sl.species and s.case["toxin"] == sl.toxin):
+            sl.other_toxin = sl.toxin
+            sl.other_toxins = [sl.toxin]
         # "chocolate" alone should not overwrite a more specific chocolate already captured.
         generic_choc = (p.other == "dark_chocolate" and (sl.other_toxin or sl.toxin) in
                         {"milk_chocolate", "baking_chocolate"} and "dark" not in low and "70" not in low)
@@ -1644,7 +1649,8 @@ class MockTriageEngine(BaseEngine):
             lead = "Gracias por la corrección. " if amended else ""
             opened = f"Actualicé el caso {case_sp} a la revisión {case['revision']}" if amended else f"Abrí el caso {case_sp}"
             if tier == tx.Tier.URGENT_ER:
-                return (f"{lead}{dose} Está en el rango {band}, así que {name} necesita ver a un veterinario de urgencias ahora. "
+                reason = "Por la exposición a varias sustancias," if a["alsoReported"] else f"Está en el rango {band}, así que"
+                return (f"{lead}{dose} {reason} {name} necesita ver a un veterinario de urgencias ahora. "
                         f"{route.urgent(with_wait=True)} No le provoque el vómito ni le dé nada por la boca. {opened} y "
                         f"{texted(s, 'the exact dose for the triage nurse', 'la dosis exacta')}.")
             if tier == tx.Tier.VET_CALLBACK:
@@ -1682,7 +1688,8 @@ class MockTriageEngine(BaseEngine):
         lead = "Thanks for the correction. " if amended else ""
         opened = f"I've updated case {case_sp} to revision {case['revision']}" if amended else f"I've opened case {case_sp}"
         if tier == tx.Tier.URGENT_ER:
-            return (f"{lead}{dose} That's in the {band} range, so {name} needs to be seen at an emergency vet now. "
+            reason = "With multiple exposures," if a["alsoReported"] else f"That's in the {band} range, so"
+            return (f"{lead}{dose} {reason} {name} needs to be seen at an emergency vet now. "
                     f"{route.urgent(with_wait=True)} Don't induce vomiting or give anything by mouth on the way. {opened} and "
                     f"{texted(s, 'the exact dose for the triage nurse', 'la dosis exacta')}.")
         if tier == tx.Tier.VET_CALLBACK:
@@ -1849,6 +1856,12 @@ class _ModelEngine(MockTriageEngine):
         p = parse_utterance(text)
         low = text.lower()
         unlisted = any(not _negated(low, m.start()) for m in UNLISTED_POISON_RE.finditer(low))
+        # Re-score a known primary dose locally when the caller adds a secondary exposure.
+        priority = tx._NON_PLANT_PRIORITY
+        if (s.case and s.case["species"] == s.slots.species and s.case["toxin"] == s.slots.toxin
+                and s.slots.toxin in priority and p.other in priority
+                and priority.index(s.slots.toxin) < priority.index(p.other)):
+            return True
         # Never wait on a model for a life-threatening sign, unlisted poison, or tablet strength multiplication.
         return bool((s.handoff is None and (p.symptoms & tx.CRITICAL_SIGNS or p.bulk or unlisted)) or p.size is not None)
 

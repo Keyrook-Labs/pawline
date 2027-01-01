@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { auditFilenameFromHeader, auditLogUrl, downloadAuditLog } from "./auditExport";
-import { canonicalAuditJson, formatSealCheckMessage, sha256Hex, verifyAuditSeal } from "./auditSeal";
+import { canonicalAuditJson, formatSealCheckMessage, formatSealSuffix, sha256Hex, verifyAuditSeal } from "./auditSeal";
 
 describe("protocol inspector audit log export", () => {
   it("builds the session audit URL safely", () => {
@@ -42,9 +42,30 @@ describe("protocol inspector audit log export", () => {
     expect(res).toEqual({ ok: false, error: "401: console API key required" });
   });
 
+  it.each(["missing", "rejected"])("never claims a match when WebCrypto is %s", async (failure) => {
+    const raw = JSON.stringify({
+      tier: "SAFE_MONITOR", integrity: { algorithm: "SHA-256", canonicalSha256: "a".repeat(64) },
+    });
+    const digest = vi.fn().mockRejectedValue(new Error("Digest unavailable"));
+    vi.stubGlobal("crypto", failure === "missing" ? {} : { subtle: { digest } });
+    try {
+      const seal = await verifyAuditSeal(raw);
+      expect(seal.status).toBe("unavailable");
+      expect(formatSealCheckMessage("case.json", seal)).toContain("Could not verify");
+      const download = await downloadAuditLog("SIM-seal", "", async () => new Response(raw));
+      expect(download.ok).toBe(true);
+      expect(download.sealVerified).toBeUndefined();
+      expect(formatSealSuffix(download.seal!)).toContain("not verified");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("verifies a genuine WebCrypto SHA-256 seal (preserving Python 0.0 floats) and flags 1-byte tamper", async () => {
     const rawPayload = '{"schema":"pawline.audit/v1","latencyMs":0.0,"tier":"CRITICAL_ER"}';
     const sha = await sha256Hex(canonicalAuditJson(rawPayload));
+    // Independent reference from server.audit.seal_audit with latencyMs=0.0.
+    expect(sha).toBe("dd0089d7e3ebd0af0e49960888cd3f434dc5fa61887f4bfd0886ce9f253ab12b");
     const sealed = `{"schema":"pawline.audit/v1","latencyMs":0.0,"tier":"CRITICAL_ER","integrity":{"algorithm":"SHA-256","canonicalSha256":"${sha}"}}`;
     const okRes = await downloadAuditLog(
       "SIM-seal",

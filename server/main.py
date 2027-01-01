@@ -416,21 +416,27 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         store = Database(":memory:") if demo else db
         loop = asyncio.get_running_loop()
         idle_since = loop.time()
+        transfer_deadline: float | None = None
         speakers: set[str] = set()
         try:
             while True:
                 # Keep the timeout in the receive loop so it cannot race a turn or outlive the socket.
-                transfer_wait = session is not None and session.status == "active" and session.transfer_pending
-                deadline = None
-                if transfer_wait:
-                    deadline = loop.time() + settings.transfer_hold_seconds
-                elif session is not None and session.can_reprompt and not speakers and settings.silence_reprompt_seconds > 0:
+                # An owed ER transfer has one deadline, even during speaker events or partial prompts.
+                if session is None or session.status != "active" or not session.transfer_pending:
+                    transfer_deadline = None
+                elif transfer_deadline is None:
+                    transfer_deadline = loop.time() + settings.transfer_hold_seconds
+                deadline = transfer_deadline
+                if session is not None and session.can_reprompt and not speakers and settings.silence_reprompt_seconds > 0:
                     deadline = idle_since + settings.silence_reprompt_seconds
                 try:
+                    # A queued receive can finish without yielding to asyncio's timeout callback.
+                    if transfer_deadline is not None and loop.time() >= transfer_deadline:
+                        raise TimeoutError
                     async with asyncio.timeout_at(deadline):
                         raw = await ws.receive_text()
                 except TimeoutError:
-                    if transfer_wait:
+                    if transfer_deadline is not None:
                         timing = TurnTiming("transferTimeout", timer(), timer)
                         session.add_system("No answer to the exposure question: transferring to the ER vet")
                         turn = await asyncio.to_thread(engine.complete_transfer, session, runner(session, store, timing))
@@ -498,6 +504,9 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 if typ in ("hangup", "end"):
                     await ws.close()
                     break
+                # A final prompt can arrive just after the timeout sent end with a fixed handoff revision.
+                if session.status != "active" and typ in ("prompt", "dtmf"):
+                    continue
                 had_partial = session.partial_prompt is not None
                 if typ in ("prompt", "dtmf", "interrupt"):
                     session.resume_caller_turn()

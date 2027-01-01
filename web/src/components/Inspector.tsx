@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { downloadAuditLog } from "../lib/auditExport";
-import { formatSealCheckMessage, verifyAuditSeal } from "../lib/auditSeal";
+import { formatSealCheckMessage, formatSealSuffix, verifyAuditSeal } from "../lib/auditSeal";
 import type { Frame } from "../lib/types";
 
 export interface PreflightSnapshot {
@@ -108,7 +108,7 @@ export function Inspector(p: Props & { initialHideTokens?: boolean }) {
       const res = await downloadAuditLog(p.sessionId, p.consoleKey, fetch, p.owners ?? []);
       setExportMsg(
         res.ok
-          ? `Saved ${res.filename} (PII redacted${res.sha256 ? ` · SHA-256 ${res.sha256.slice(0, 8)}… ${res.sealVerified === false ? "SEAL MISMATCH" : "✓"}` : ""})`
+          ? `Saved ${res.filename} (PII redacted${res.seal ? formatSealSuffix(res.seal) : ""})`
           : (res.error ?? "Export failed"),
       );
     } catch (e) {

@@ -3,7 +3,7 @@
  * Redaction happens server-side in `server/audit.py`; `scrubExport` checks SIDs and owner names once more here.
  */
 import { scrubExport } from "./redact";
-import { verifyAuditSeal } from "./auditSeal";
+import { verifyAuditSeal, type SealVerification } from "./auditSeal";
 
 export function auditLogUrl(sessionId: string): string {
   return `/api/sessions/${encodeURIComponent(sessionId)}/audit`;
@@ -20,6 +20,7 @@ export interface AuditDownloadResult {
   ok: boolean;
   filename?: string;
   bytes?: number;
+  seal?: SealVerification;
   sha256?: string;
   sealVerified?: boolean;
   error?: string;
@@ -66,6 +67,7 @@ export async function downloadAuditLog(
     ok: true,
     filename,
     bytes: text.length,
+    seal,
     ...(seal.sha256 ? { sha256: seal.sha256, sealVerified: seal.status === "verified" } : {}),
   };
 }

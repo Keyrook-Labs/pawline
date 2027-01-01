@@ -413,6 +413,11 @@ def test_voice_twiml_conversation_relay_attributes(client):
     assert 'name="caller" value="+12065550100"' in x
 
 
+def test_voice_twiml_omits_speaker_subscription_when_check_ins_disabled(tmp_path):
+    with TestClient(create_app(make_settings(tmp_path, silence_reprompt_seconds=0))) as c:
+        assert "speaker-events" not in c.post("/twiml/voice").text
+
+
 def test_handoff_twiml_dials_vet_with_private_whisper(tmp_path, clock):
     settings = make_settings(tmp_path, er_vet_number="+12065550111", twilio_from_number="+12065550000")
     with TestClient(create_app(settings, clock=clock)) as c:
@@ -2745,6 +2750,49 @@ def test_mixed_exposure_scores_highest_risk_toxin_and_never_reassures_home_care(
     assert s_low.case is not None
     assert s_low.case["tier"] != "SAFE_MONITOR"
     assert "milk chocolate" in (s_low.case.get("alsoReported") or [])
+
+
+@pytest.mark.parametrize("initial, followup, first_tier, secondary", [
+    ("My 30 kg dog ate one 200 mg ibuprofen tablet", "He also ate grapes", "VET_CALLBACK", "grapes or raisins"),
+    ("My 30 kg dog ate one 200 mg ibuprofen tablet", "Wait, he also ate two grapes", "VET_CALLBACK", "grapes or raisins"),
+    ("My 20 kg dog ate one gram of dark chocolate", "He also ate a bar of milk chocolate",
+     "SAFE_MONITOR", "milk chocolate"),
+])
+def test_secondary_exposure_after_barge_in_revises_case_without_replacing_dose(
+    client, initial, followup, first_tier, secondary,
+):
+    with client.websocket_connect("/ws/relay?sim=1") as ws:
+        ws.send_json(setup_frame("SIM-mixed"))
+        collect(ws)
+        first = text_of(say(ws, initial))
+        ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": first[:20], "durationUntilInterruptMs": 900})
+        reply = text_of(say(ws, followup))
+        say(ws, followup)  # repeated input must not create a third revision
+    session = client.app.state.registry.get("SIM-mixed")
+    revisions = client.app.state.db.case_revisions(session.case["caseId"])
+    assert [r["data"]["tier"] for r in revisions] == [first_tier, "URGENT_ER"]
+    before, after = (r["data"] for r in revisions)
+    assert after["alsoReported"] == [secondary]
+    assert after["doseMgKg"] == before["doseMgKg"]
+    assert after["toxin"] == before["toxin"]
+    assert secondary in reply and "emergency vet now" in reply
+    assert "safe range" not in reply
+
+
+def test_model_scored_case_keeps_primary_dose_when_caller_adds_grapes(tmp_path, clock):
+    runner, session = runner_for(tmp_path, clock)
+    runner.call("calculate_toxin_risk", {
+        "toxin": "ibuprofen", "amount": 200, "unit": "mg", "species": "dog", "weight_kg": 30,
+    })
+    runner.call("create_or_update_triage_case", {})
+    text = "He also ate two grapes"
+    session.add_caller(text)
+    with httpx.Client(transport=httpx.MockTransport(lambda _: pytest.fail("Unexpected model request"))) as client:
+        engine = AnthropicEngine(make_settings(tmp_path, anthropic_api_key="test-key"), clock, client=client)
+        turn = engine.handle_prompt(session, text, runner)
+    assert session.case["doseMgKg"] == 6.7 and session.case["tier"] == "URGENT_ER"
+    assert session.case["alsoReported"] == ["grapes or raisins"]
+    assert "emergency vet now" in turn.text
 
 
 def test_split_strength_per_tablet_and_verified_pet_spoken_weight_correction(tmp_path, clock):

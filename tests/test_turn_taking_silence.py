@@ -281,3 +281,29 @@ async def test_phone_timer_waits_for_both_speakers_to_finish(make_app):
         relay.send({"type": "info", "name": "clientSpeaking", "value": "off"})
         spoken, _ = await relay.speech()
         assert "four-digit clinic PIN" in spoken
+
+
+async def test_speaker_events_and_interim_prompts_cannot_postpone_owed_transfer(make_app):
+    async with make_app(0.1) as app, websocket(app, "/ws/relay") as relay:
+        app.state.settings.transfer_hold_seconds = 0.2
+        await setup(relay, "CA" + "b2" * 16)
+        await prompt(relay, "My cat ate an Easter lily petal")
+        session = app.state.registry.latest()
+        assert session.transfer_pending
+        for _ in range(12):
+            relay.send({"type": "info", "name": "agentSpeaking", "value": "off"})
+            await prompt(relay, "um", last=False)
+            await asyncio.sleep(0.04)
+            if not relay.outbound.empty():
+                break
+        assert not relay.outbound.empty(), "relay traffic kept restarting the transfer timeout"
+        await relay.speech()
+        end = await relay.receive()
+        assert end["type"] == "end"
+        assert json.loads(end["handoffData"])["caseId"] == session.case["caseId"]
+        assert session.status == "handoff" and not session.transfer_pending
+        assert not session.voice_telemetry.silence_reprompts
+        # A late final transcript cannot reopen the call or change the revision already sent to Twilio.
+        relay.send({"type": "prompt", "voicePrompt": "She drank the vase water", "last": True})
+        await relay.no_frame(0.1)
+        assert session.case["revision"] == session.handoff["revision"] == 1
