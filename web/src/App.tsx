@@ -703,6 +703,22 @@ export default function App() {
                 <div className="care-side">
                   <CaseCard caseData={c} pet={snap?.pet ?? null} assessment={snap?.assessment ?? null} revisions={snap?.revisions ?? []} redFlag={!!snap?.redFlag} />
                   <LatestExchange entries={snap?.transcript ?? []} onOpen={() => setTab("transcript")} />
+                  {!c && (
+                    <section className="redflag-ref" aria-label="Emergency ER thresholds">
+                      <header className="redflag-head">
+                        <h3>ER red-flag thresholds</h3>
+                        <button type="button" className="link-btn" onClick={() => setGuide(true)}>
+                          Toxin guide →
+                        </button>
+                      </header>
+                      <dl className="redflag-list">
+                        <div><dt>Lilies (cats)</dt><dd className="t-crit">Any contact · ER</dd></div>
+                        <div><dt>Xylitol</dt><dd className="t-crit">&ge; 100 mg/kg · ER</dd></div>
+                        <div><dt>Theobromine</dt><dd className="t-warn">&ge; 40 mg/kg · Cardiac</dd></div>
+                        <div><dt>Grapes / raisins</dt><dd className="t-crit">Any dose · ER</dd></div>
+                      </dl>
+                    </section>
+                  )}
                 </div>
               </div>
             )}
