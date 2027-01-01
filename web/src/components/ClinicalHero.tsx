@@ -1,5 +1,5 @@
 import {
-  DEFAULT_BANDS, TIER_PRIORITY, TIER_TONE, bandAt, projectBands, scaleMaxFor, sentenceCase, spectrumGradient, tierHeadline, ticksFor, valueToX,
+  DEFAULT_BANDS, TIER_PRIORITY, TIER_TONE, bandAt, projectBands, scaleMaxFor, sentenceCase, tierHeadline, ticksFor, valueToX,
 } from "../lib/meter";
 import type { Assessment, CaseData, Pet, RedFlag } from "../lib/types";
 
@@ -190,7 +190,14 @@ export function DoseSpectrum({
   const px = prev !== null ? valueToX(prev, max, 0, 100) : null;
   const active = dose !== null ? bandAt(bands, dose).label : null;
   const rev = a?.revision ?? null;
-  const background = any ? "linear-gradient(90deg, #E05A3F 0%, #C0312B 100%)" : spectrumGradient(bands, max);
+  // Hard stops and graduations share the same scale as the current and previous doses.
+  const stops = projected.map((b) => `var(--${TIER_TONE[b.tier]}) ${b.x}% ${valueToX(b.end, max, 0, 100)}%`);
+  const background = any ? undefined : `linear-gradient(90deg, ${stops.join(", ")})`;
+  // Choose a 1/2/5 interval with at most ten major divisions, each split into fifths.
+  const magnitude = 10 ** Math.floor(Math.log10(max / 10));
+  const major = ([1, 2, 5].find((n) => n * magnitude >= max / 10) ?? 10) * magnitude;
+  const graduation = major / 5;
+  const columns = crowded ? undefined : projected.map((b) => `${b.width}fr`).join(" ");
 
   return (
     <div className={`spectrum${any ? " spectrum-contact" : ""}`} role="img" aria-label={a ? `${dose === null ? "Any exposure" : `${fmtDose(dose)} mg/kg`}, ${sentenceCase(a.band)}` : "No dose calculated"}>
@@ -216,7 +223,7 @@ export function DoseSpectrum({
       </div>
 
       {!any && (
-        <div className="spectrum-bands" aria-hidden>
+        <div className={`spectrum-bands${crowded ? " crowded" : ""}`} style={{ gridTemplateColumns: columns }} aria-hidden>
           {projected.map((b) => (
             <span key={b.label} className={`band-label band-${TIER_TONE[b.tier]}${active === b.label ? " on" : ""}`}>
               <i />
@@ -227,7 +234,14 @@ export function DoseSpectrum({
       )}
 
       <div className="track" style={{ background }}>
-        <span className="track-sheen" aria-hidden />
+        {!any && Array.from({ length: Math.ceil(max / graduation) }, (_, i) => (
+          <span
+            key={i}
+            aria-hidden
+            className={i % 5 ? "graduation" : "graduation major"}
+            style={{ left: `${valueToX(i * graduation, max, 0, 100)}%` }}
+          />
+        ))}
         {projected.slice(1).map((b) => (
           <span key={`n-${b.label}`} className="notch" style={{ left: `${b.x}%` }} aria-hidden />
         ))}

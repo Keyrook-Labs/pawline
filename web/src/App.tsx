@@ -555,7 +555,7 @@ export default function App() {
           </span>
           <div className="brand-text">
             <span className="wordmark">Pawline</span>
-            <span className="tagline">Pet poison line</span>
+            <span className="tagline">Veterinary ER · Toxicology</span>
           </div>
           <button className={`toggle${muted ? "" : " toggle-on"}`} onClick={toggleVoice} aria-pressed={!muted} title="Robotic OS speech synthesis (real calls use Twilio Neural2 voices)">
             <span className="switch" aria-hidden>
