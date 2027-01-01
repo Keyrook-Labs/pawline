@@ -1,7 +1,7 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-**v2.14.0** · Twilio Voice AI Hackathon · Track 1 (`694/694` automated tests PASS: `446` pytest + `248` Vitest).
+**v2.14.0** · Twilio Voice AI Hackathon · Track 1 (`702/702` automated tests PASS: `452` pytest + `250` Vitest).
 
 [Open the 30-second judge walkthrough](JUDGE.md).
 
