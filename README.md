@@ -1,7 +1,7 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-**v2.14.0** · Twilio Voice AI Hackathon · Track 1 (`702/702` automated tests PASS: `452` pytest + `250` Vitest).
+**v2.15.0** · Twilio Voice AI Hackathon · Track 1 (`704/704` automated tests PASS: `454` pytest + `250` Vitest).
 
 [Open the 30-second judge walkthrough](JUDGE.md).
 
@@ -39,6 +39,11 @@ before any question about weight or amount.
 
 > Pawline is an educational triage aid. It never diagnoses, never tells a caller to induce vomiting, and always routes
 > the decision to a licensed veterinarian.
+
+## What's new in v2.15.0
+
+- **Always-on Twilio ConversationRelay `events="speaker-events"` + `partialPromptOnHangup="false"` & ER Handoff Playback Sync.** `/twiml/voice` now always subscribes to Twilio speaker events (`agentSpeaking` / `clientSpeaking`) even when automatic silence nudges are disabled, and suppresses stale partial captions on hangup. On live Twilio calls, an outgoing ER transfer `{"type": "end", "handoffData": ...}` waits cleanly for `agentSpeaking="off"` (with a bounded safety grace timeout) so closing emergency instructions are never truncated mid-sentence, while simulator replays stay instant. Error-frame diagnostics also scrub Gemini keys (`AIza...`), `Bearer` tokens, `sk-...` keys, URLs, phones, and Twilio SIDs before 120-character truncation.
+- **Offline WebCrypto `SHA-256` Audit Seal (`Verify seal (.json)`).** Every `pawline.audit/v1` export carries a canonical `SHA-256` seal verified client-side via `crypto.subtle.digest("SHA-256")`, with an offline `Verify seal (.json)` file checker right inside the Protocol Inspector.
 
 ## What's new in v2.12.0
 

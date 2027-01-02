@@ -403,7 +403,8 @@ def test_voice_twiml_conversation_relay_attributes(client):
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/xml")
     x = r.text
     assert 'reportInputDuringAgentSpeech="any"' in x
-    assert 'partialPrompts="true"' in x and 'events="speaker-events"' in x
+    assert 'partialPrompts="true"' in x and 'partialPromptOnHangup="false"' in x
+    assert 'events="speaker-events"' in x
     assert 'interruptible="true"' in x
     assert 'dtmfDetection="true"' in x
     assert re.search(r'<Connect action="http://testserver/twiml/handoff">', x)
@@ -413,9 +414,11 @@ def test_voice_twiml_conversation_relay_attributes(client):
     assert 'name="caller" value="+12065550100"' in x
 
 
-def test_voice_twiml_omits_speaker_subscription_when_check_ins_disabled(tmp_path):
+def test_voice_twiml_keeps_speaker_subscription_even_when_check_ins_disabled(tmp_path):
     with TestClient(create_app(make_settings(tmp_path, silence_reprompt_seconds=0))) as c:
-        assert "speaker-events" not in c.post("/twiml/voice").text
+        body = c.post("/twiml/voice").text
+        assert 'events="speaker-events"' in body
+        assert 'partialPromptOnHangup="false"' in body
 
 
 def test_handoff_twiml_dials_vet_with_private_whisper(tmp_path, clock):
@@ -1698,12 +1701,12 @@ def test_reference_api_needs_no_console_key_and_opens_no_session(tmp_path, clock
     assert app.state.registry.latest() is None
 
 
-def test_server_and_web_package_are_version_2_12_0(client):
-    assert client.get("/api/health").json()["version"] == "2.12.0"
+def test_server_and_web_package_are_version_2_15_0(client):
+    assert client.get("/api/health").json()["version"] == "2.15.0"
     for name in ("package.json", "package-lock.json"):
         package = json.loads((DEMO_TS.parents[2] / name).read_text(encoding="utf-8"))
-        assert package["version"] == "2.12.0"
-        assert package.get("packages", {}).get("", package)["version"] == "2.12.0"
+        assert package["version"] == "2.15.0"
+        assert package.get("packages", {}).get("", package)["version"] == "2.15.0"
 
 
 # =============================================================== v2.7 voice telemetry and preflight
@@ -1825,7 +1828,7 @@ def test_preflight_demo_is_deterministic_and_write_probe_leaves_no_rows(client):
     assert first.status_code == 200 and first.content == second.content
     assert first.headers["cache-control"] == "no-store"
     assert first.json() == {
-        "version": "2.12.0", "status": "demo", "webhookSignature": "disabled",
+        "version": "2.15.0", "status": "demo", "webhookSignature": "disabled",
         "conversationRelay": {"path": "/ws/relay", "status": "registered", "simulator": "enabled"},
         "voiceSdk": "demo", "llm": {"requested": "auto", "active": "mock", "status": "demo"},
         "sqlite": {"write": "ok"}, "sms": "demo", "erTransfer": "fallback",
@@ -1852,7 +1855,7 @@ def test_preflight_reports_only_fixed_statuses_even_with_all_live_secrets(tmp_pa
         response = c.get("/api/preflight?token=never-echo-query", headers={"x-console-api-key": "never-echo-header"})
         assert response.status_code == 200
         assert response.json() == {
-            "version": "2.12.0", "status": "ready", "webhookSignature": "enforced",
+            "version": "2.15.0", "status": "ready", "webhookSignature": "enforced",
             "conversationRelay": {"path": "/ws/relay", "status": "registered", "simulator": "disabled"},
             "voiceSdk": "configured", "llm": {"requested": provider, "active": provider, "status": "configured"},
             "sqlite": {"write": "ok"}, "sms": "configured", "erTransfer": "configured",

@@ -31,6 +31,8 @@ class Settings:
     # Silence after the feline-lily exposure question before the call is transferred anyway.
     transfer_hold_seconds: float = 45.0
     silence_reprompt_seconds: float = 14.0
+    # Bounded grace wait for live ConversationRelay agentSpeaking="off" before sending `end`.
+    end_playback_grace_seconds: float = 6.0
 
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None

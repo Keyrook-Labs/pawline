@@ -307,3 +307,31 @@ async def test_speaker_events_and_interim_prompts_cannot_postpone_owed_transfer(
         relay.send({"type": "prompt", "voicePrompt": "She drank the vase water", "last": True})
         await relay.no_frame(0.1)
         assert session.case["revision"] == session.handoff["revision"] == 1
+
+
+async def test_live_handoff_end_waits_for_agent_speaking_off_and_falls_back(make_app):
+    async with make_app(0.0) as app:
+        app.state.settings.end_playback_grace_seconds = 0.25
+        # 1. Deferred end flushes immediately on agentSpeaking="off"
+        async with websocket(app, "/ws/relay") as relay:
+            await setup(relay, "CA" + "e1" * 16)
+            await verify_pet(relay, "6280")
+            await prompt(relay, "My cat ate one Easter lily petal five minutes ago")
+            relay.send({"type": "info", "name": "agentSpeaking", "value": "on"})
+            await prompt(relay, "She drank the vase water")
+            await relay.no_frame(0.08)
+            relay.send({"type": "info", "name": "agentSpeaking", "value": "off"})
+            end = await relay.receive()
+            assert end["type"] == "end" and json.loads(end["handoffData"])["reason"] == "er_vet_handoff"
+
+        # 2. If agentSpeaking="off" never arrives, bounded grace timeout still flushes end safely
+        async with websocket(app, "/ws/relay") as relay:
+            await setup(relay, "CA" + "e2" * 16)
+            await verify_pet(relay, "6280")
+            await prompt(relay, "My cat ate one Easter lily petal five minutes ago")
+            relay.send({"type": "info", "name": "agentSpeaking", "value": "on"})
+            await prompt(relay, "She drank the vase water")
+            await relay.no_frame(0.08)
+            end = await relay.receive()
+            assert end["type"] == "end" and json.loads(end["handoffData"])["reason"] == "er_vet_handoff"
+

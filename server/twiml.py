@@ -33,7 +33,8 @@ def voice_twiml(settings: Settings, base_http: str, base_ws: str, caller: str | 
         interruptible="true",
         reportInputDuringAgentSpeech="any",
         partialPrompts="true",
-        events="speaker-events" if settings.silence_reprompt_seconds > 0 else None,
+        partialPromptOnHangup="false",
+        events="speaker-events",
         dtmfDetection="true",
         welcomeGreetingInterruptible="any",
         hints="Biscuit,Mochi,xylitol,birch sugar,sugar-free gum,ibuprofen,acetaminophen,Tylenol,Advil,theobromine,"

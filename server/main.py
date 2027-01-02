@@ -230,8 +230,11 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 timing.first_token = elapsed_ms(timing.started, timer())
             timing.agent_entry_id = entry["id"]
 
-    async def apply_turn(ws: WebSocket, session: CallSession, turn: AgentTurn, timing: TurnTiming) -> None:
+    async def apply_turn(
+        ws: WebSocket, session: CallSession, turn: AgentTurn, timing: TurnTiming, *, defer_end: bool = False
+    ) -> dict | None:
         pending: list[str] = []
+        deferred_end: dict | None = None
         for action in turn.actions + [{"type": "_flush"}]:
             if action["type"] == "say":
                 pending.append(action["text"])
@@ -253,9 +256,13 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                     session.add_system("ConversationRelay end → <Connect action=/twiml/handoff> → ER DVM whisper")
                 else:
                     session.status = "ended"
-                await send(ws, session, frame)
+                if defer_end:
+                    deferred_end = frame
+                else:
+                    await send(ws, session, frame)
         session.voice_telemetry.turns.append(timing.finish())
         await hub.publish(session)
+        return deferred_end
 
     async def idle_reprompt(ws: WebSocket, session: CallSession, trigger: Literal["timer", "drill"]) -> bool:
         if not session.can_reprompt:
@@ -417,30 +424,47 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         loop = asyncio.get_running_loop()
         idle_since = loop.time()
         transfer_deadline: float | None = None
+        pending_end: dict | None = None
+        pending_end_deadline: float | None = None
         speakers: set[str] = set()
         try:
             while True:
                 # Keep the timeout in the receive loop so it cannot race a turn or outlive the socket.
                 # An owed ER transfer has one deadline, even during speaker events or partial prompts.
-                if session is None or session.status != "active" or not session.transfer_pending:
+                if pending_end is not None:
                     transfer_deadline = None
-                elif transfer_deadline is None:
-                    transfer_deadline = loop.time() + settings.transfer_hold_seconds
-                deadline = transfer_deadline
-                if session is not None and session.can_reprompt and not speakers and settings.silence_reprompt_seconds > 0:
-                    deadline = idle_since + settings.silence_reprompt_seconds
+                    deadline = pending_end_deadline
+                else:
+                    if session is None or session.status != "active" or not session.transfer_pending:
+                        transfer_deadline = None
+                    elif transfer_deadline is None:
+                        transfer_deadline = loop.time() + settings.transfer_hold_seconds
+                    deadline = transfer_deadline
+                    if session is not None and session.can_reprompt and not speakers and settings.silence_reprompt_seconds > 0:
+                        deadline = idle_since + settings.silence_reprompt_seconds
                 try:
                     # A queued receive can finish without yielding to asyncio's timeout callback.
+                    if pending_end_deadline is not None and loop.time() >= pending_end_deadline:
+                        raise TimeoutError
                     if transfer_deadline is not None and loop.time() >= transfer_deadline:
                         raise TimeoutError
                     async with asyncio.timeout_at(deadline):
                         raw = await ws.receive_text()
                 except TimeoutError:
-                    if transfer_deadline is not None:
+                    if pending_end is not None and session is not None:
+                        frame, pending_end, pending_end_deadline = pending_end, None, None
+                        await send(ws, session, frame)
+                        await hub.publish(session)
+                    elif transfer_deadline is not None:
                         timing = TurnTiming("transferTimeout", timer(), timer)
                         session.add_system("No answer to the exposure question: transferring to the ER vet")
                         turn = await asyncio.to_thread(engine.complete_transfer, session, runner(session, store, timing))
-                        await apply_turn(ws, session, turn, timing)
+                        deferred = await apply_turn(
+                            ws, session, turn, timing, defer_end=(not sim and "agentSpeaking" in speakers)
+                        )
+                        if deferred is not None:
+                            pending_end = deferred
+                            pending_end_deadline = loop.time() + max(0.05, settings.end_playback_grace_seconds)
                     elif session is not None:
                         await idle_reprompt(ws, session, "timer")
                     idle_since = loop.time()
@@ -492,6 +516,10 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                     elif value == "off":
                         speakers.discard(speaker)
                         idle_since = loop.time()
+                        if speaker == "agentSpeaking" and pending_end is not None:
+                            frame, pending_end, pending_end_deadline = pending_end, None, None
+                            await send(ws, session, frame)
+                            await hub.publish(session)
                     continue
                 if typ == "prompt" and not msg.get("last", True):
                     session.log_frame("in", {"type": "prompt", "last": False})
@@ -517,7 +545,12 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         session.add_caller(text, msg.get("lang"))
                         await hub.publish(session)
                         turn = await engine.handle_prompt_async(session, text, runner(session, store, timing))
-                        await apply_turn(ws, session, turn, timing)
+                        deferred = await apply_turn(
+                            ws, session, turn, timing, defer_end=(not sim and "agentSpeaking" in speakers)
+                        )
+                        if deferred is not None:
+                            pending_end = deferred
+                            pending_end_deadline = loop.time() + max(0.05, settings.end_playback_grace_seconds)
                     elif had_partial:
                         await hub.publish(session)
                 elif typ == "dtmf":
@@ -528,7 +561,12 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                     turn = await asyncio.to_thread(engine.on_dtmf, session, digit, runner(session, store, timing))
                     if turn is not None:
                         session.add_caller("Keyed clinic PIN ••••", kind="dtmf")
-                        await apply_turn(ws, session, turn, timing)
+                        deferred = await apply_turn(
+                            ws, session, turn, timing, defer_end=(not sim and "agentSpeaking" in speakers)
+                        )
+                        if deferred is not None:
+                            pending_end = deferred
+                            pending_end_deadline = loop.time() + max(0.05, settings.end_playback_grace_seconds)
                     else:
                         await hub.publish(session)
                 elif typ == "interrupt":
@@ -543,10 +581,17 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                             "bargeInCutoverMs": elapsed_ms(received, timer()),
                         })
                         session.add_system(f"Barge-in: rolled back {chars} unread characters")
+                    if pending_end is not None:
+                        frame, pending_end, pending_end_deadline = pending_end, None, None
+                        await send(ws, session, frame)
                     await hub.publish(session)
                 elif typ == "error":
-                    raw_desc = str(msg.get("description") or "line glitch")
-                    safe_desc = re.sub(r"https?://\S+|\+?[0-9]{7,15}|(?:AC|CA|VX|SK)[0-9a-fA-F]{24,}", "[redacted]", raw_desc)[:120]
+                    raw_desc = str(scrub_gemini_credentials(str(msg.get("description") or "line glitch"), settings.gemini_api_key))
+                    safe_desc = re.sub(
+                        r"https?://\S+|(?i:\bbearer\s+[\w.~+/=-]{8,})|AIza[0-9A-Za-z_-]{16,}|sk-[A-Za-z0-9_-]{8,}|\+?[0-9]{7,15}|(?:AC|CA|VX|SK|AP)[0-9a-fA-F]{16,}",
+                        "[redacted]",
+                        raw_desc,
+                    )[:120]
                     code = msg.get("code") if isinstance(msg.get("code"), int) else None
                     session.add_system(f"Twilio error: {safe_desc}")
                     now_mono = timer()

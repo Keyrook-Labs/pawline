@@ -78,3 +78,28 @@ def test_error_frame_speaks_bilingual_recovery_redacts_secrets_and_throttles_sto
                 es_spoken = "".join(f["token"] for f in es_frames if f.get("type") == "text")
             assert "se cortó" in es_spoken.lower()
             assert "teclado" in es_spoken.lower()
+
+
+def test_error_frame_redacts_gemini_key_and_partial_sid_before_truncation(tmp_path):
+    settings = Settings(db_path=tmp_path / "pawline.db", llm_provider="mock", gemini_api_key="AIzaSyFakeKeyValueForUnitTest987654")
+    app = create_app(settings)
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/relay?sim=1") as ws:
+            ws.send_json(_setup("SIM-err-redact"))
+            _collect(ws)
+            prefix = "Upstream TTS timeout after retries: " + ("x" * 70)
+            ws.send_json({
+                "type": "error",
+                "code": 64109,
+                "description": f"{prefix} AIzaSyFakeKeyValueForUnitTest987654 CA1234567890abcdef1234567890abcd Bearer tok_secret_999999",
+            })
+            _collect(ws)
+
+        snap = client.get("/api/sessions/SIM-err-redact").json()
+        sys_lines = [t["text"] for t in snap["transcript"] if t["role"] == "system"]
+        joined = "\n".join(sys_lines)
+        assert "AIzaSyFakeKey" not in joined
+        assert "CA1234567890" not in joined
+        assert "tok_secret" not in joined
+        assert "[redacted]" in joined or "••" in joined
+
