@@ -1,7 +1,7 @@
 # PAWLINE
 
 **24/7 multilingual pet poison & after-hours vet emergency voice triage on Twilio ConversationRelay.**
-**v2.15.1** · Twilio Voice AI Hackathon · Track 1 (`767/767` automated tests PASS: `500` pytest + `267` Vitest).
+**v2.15.1** · Twilio Voice AI Hackathon · Track 1 (`771/771` automated tests PASS: `504` pytest + `267` Vitest).
 
 [Open the 30-second judge walkthrough](JUDGE.md).
 
@@ -42,6 +42,7 @@ before any question about weight or amount.
 
 ## What's new in v2.15.0
 
+- **Live Voice Production Hardening (Wave 38).** Runtime spoken-text markdown sanitization (`clean_spoken_text`) strips `**bold**`, `*italic*`, `` `code` ``, and `#` headings from remote LLM responses before TTS while preserving `mg/kg` units, phone numbers, and Spanish accents. `/twiml/voice` supports 1-env-var `TTS_PROVIDER` / `TRANSCRIPTION_PROVIDER` / `SPEECH_MODEL` / `TTS_VOICE_EN` / `TTS_VOICE_ES` (e.g., `ElevenLabs` + `Deepgram nova-3-general`) while safely pinning fallback `<Say>` and ER vet whispers to Google Neural2 (`771/771` tests PASS).
 - **Always-on Twilio ConversationRelay `events="speaker-events"` + `partialPromptOnHangup="false"` & ER Handoff Playback Sync.** `/twiml/voice` now always subscribes to Twilio speaker events (`agentSpeaking` / `clientSpeaking`) even when automatic silence nudges are disabled, and suppresses stale partial captions on hangup. On live Twilio calls, an outgoing ER transfer `{"type": "end", "handoffData": ...}` waits cleanly for `agentSpeaking="off"` (with a bounded safety grace timeout) so closing emergency instructions are never truncated mid-sentence, while simulator replays stay instant. Error-frame diagnostics also scrub Gemini keys (`AIza...`), `Bearer` tokens, `sk-...` keys, URLs, phones, and Twilio SIDs before 120-character truncation.
 - **Offline WebCrypto `SHA-256` Audit Seal (`Verify seal (.json)`).** Every `pawline.audit/v1` export carries a canonical `SHA-256` seal verified client-side via `crypto.subtle.digest("SHA-256")`, with an offline `Verify seal (.json)` file checker right inside the Protocol Inspector.
 

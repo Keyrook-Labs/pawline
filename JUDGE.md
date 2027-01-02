@@ -1,6 +1,6 @@
 # PAWLINE v2.15.1 · 30-second judge fast path
 
-Twilio Voice AI Hackathon · Track 1 · `767/767` automated tests PASS (`500` pytest + `267` Vitest)
+Twilio Voice AI Hackathon · Track 1 · `771/771` automated tests PASS (`504` pytest + `267` Vitest)
 
 Open [`/?demo=1`](http://localhost:8000/?demo=1) on the running Pawline ER Workstation console. The browser drives the exact same ConversationRelay handler as a live Twilio call with a simulated caller and ER vet — zero credentials required.
 
