@@ -47,7 +47,7 @@
   <text x="104" y="76" class="sub">After-Hours Pet Poison Triage Voice Agent · Track 1 · Deterministic mg/kg Math · Heard-Only Barge-In Rollback · Press-1 ER Vet Whisper</text>
 
   <rect x="1220" y="38" width="336" height="38" rx="10" class="badge-g" />
-  <text x="1388" y="62" text-anchor="middle" class="mono">659 TESTS · HMAC-SHA1 · ZERO-LEAK AUDIT</text>
+  <text x="1388" y="62" text-anchor="middle" class="mono">767 TESTS · HMAC-SHA1 · ZERO-LEAK AUDIT</text>
 
   <!-- Column 1: Callers & Twilio Edge -->
   <rect x="44" y="106" width="318" height="670" rx="16" class="panel-soft" />
@@ -67,8 +67,8 @@
   <text x="82" y="402" class="body-w">• ConversationRelay real-time STT/TTS</text>
   <text x="82" y="422" class="body-w">• Google Neural2 (en-US &amp; es-US)</text>
   <text x="82" y="442" class="body-w">• dtmfDetection + interruptible="any"</text>
-  <text x="82" y="462" class="body-w">• Interim partial prompts (last: false)</text>
-  <text x="82" y="482" class="body-w">• utteranceUntilInterrupt rollback</text>
+  <text x="82" y="462" class="body-w">• speaker-events + partialPrompts</text>
+  <text x="82" y="482" class="body-w">• partialPromptOnHangup="false"</text>
   <text x="82" y="514" class="mono-w">X-Twilio-Signature HMAC-SHA1</text>
 
   <rect x="64" y="566" width="278" height="186" rx="12" class="panel-red" />
@@ -89,7 +89,7 @@
   <text x="468" y="184" class="h3">Bidirectional Protocol Loop · WSS /ws/relay (Live) &amp; /ws/sim (Zero-Key)</text>
   <text x="468" y="206" class="mono">IN  ▼  setup · prompt (last:false|true) · interrupt · dtmf · error · info</text>
   <text x="468" y="226" class="mono">OUT ▲  text (streamed tokens) · language (en-US/es-US) · end (handoffMetadata)</text>
-  <text x="468" y="248" class="body" style="font-size:12px">Redacts interim PIN/phone digits · 3s glitch cooldown · 14s bilingual silence nudges</text>
+  <text x="468" y="248" class="body" style="font-size:12px">Speaker-events handoff gate · PIN redaction · 3s glitch guard · 14s silence nudge</text>
 
   <!-- Three Core Modules -->
   <rect x="448" y="286" width="196" height="226" rx="12" class="panel-soft" />
