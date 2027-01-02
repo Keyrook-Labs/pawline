@@ -23,13 +23,16 @@ def _attrs(**kw: object) -> str:
 
 
 def voice_twiml(settings: Settings, base_http: str, base_ws: str, caller: str | None = None) -> str:
+    tts_provider = settings.tts_provider or "Google"
+    stt_provider = settings.transcription_provider or "Google"
+    speech_model = settings.speech_model or "telephony"
     relay = _attrs(
         url=f"{base_ws}/ws/relay",
         language="en-US",
-        ttsProvider="Google",
+        ttsProvider=tts_provider,
         voice=settings.voice_en,
-        transcriptionProvider="Google",
-        speechModel="telephony",
+        transcriptionProvider=stt_provider,
+        speechModel=speech_model,
         interruptible="true",
         reportInputDuringAgentSpeech="any",
         partialPrompts="true",
@@ -41,10 +44,10 @@ def voice_twiml(settings: Settings, base_http: str, base_ws: str, caller: str | 
               "lily,Easter lily,peace lily,calla lily,Peruvian lily,Alstroemeria,lily of the valley,pollen,vase water,"
               "lirio,raisins,español",
     )
-    en = _attrs(code="en-US", ttsProvider="Google", voice=settings.voice_en, transcriptionProvider="Google",
-                speechModel="telephony")
-    es = _attrs(code="es-US", ttsProvider="Google", voice=settings.voice_es, transcriptionProvider="Google",
-                speechModel="telephony")
+    en = _attrs(code="en-US", ttsProvider=tts_provider, voice=settings.voice_en, transcriptionProvider=stt_provider,
+                speechModel=speech_model)
+    es = _attrs(code="es-US", ttsProvider=tts_provider, voice=settings.voice_es, transcriptionProvider=stt_provider,
+                speechModel=speech_model)
     params = f'<Parameter name="product" value="pawline"/>'
     if caller:
         params += f"<Parameter {_attrs(name='caller', value=caller)}/>"
@@ -61,8 +64,17 @@ DIAL_TIMEOUT_S = 25
 ACCEPT_TIMEOUT_S = 8
 
 
+def _say_voice(settings: Settings, spanish: bool) -> str:
+    """Twilio <Say> supports Google/Polly voices only; never pass ElevenLabs IDs into <Say>."""
+    default = "es-US-Neural2-A" if spanish else "en-US-Neural2-F"
+    configured = settings.voice_es if spanish else settings.voice_en
+    if (settings.tts_provider or "Google").lower() == "google" and configured.startswith(("en-", "es-")):
+        return f"Google.{configured}"
+    return f"Google.{default}"
+
+
 def _say(settings: Settings, text: str, spanish: bool) -> str:
-    voice = f"Google.{settings.voice_es if spanish else settings.voice_en}"
+    voice = _say_voice(settings, spanish)
     return f"<Say {_attrs(voice=voice, language='es-US' if spanish else 'en-US')}>{escape(text)}</Say>"
 
 
@@ -135,7 +147,7 @@ def vet_whisper_twiml(settings: Settings, script: str, response_url: str) -> str
     ``actionOnEmptyResult`` sends silence (or a voicemail box) to the same handler, and the trailing <Hangup> means the
     owner is never bridged without a 1.
     """
-    say = f"<Say {_attrs(voice='Google.' + settings.voice_en, language='en-US')}>{escape(script)}</Say>"
+    say = f"<Say {_attrs(voice=_say_voice(settings, False), language='en-US')}>{escape(script)}</Say>"
     gather = _attrs(input="dtmf", numDigits=1, action=response_url, method="POST", timeout=ACCEPT_TIMEOUT_S,
                     actionOnEmptyResult=True)
     return f"{HEADER}<Response><Gather {gather}>{say}</Gather><Hangup/></Response>"

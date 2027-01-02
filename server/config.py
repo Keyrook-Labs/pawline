@@ -52,6 +52,9 @@ class Settings:
     gemini_api_key: str | None = field(default=None, repr=False)
     gemini_model: str = DEFAULT_GEMINI_MODEL
 
+    tts_provider: str = "Google"
+    transcription_provider: str = "Google"
+    speech_model: str = "telephony"
     voice_en: str = "en-US-Neural2-F"
     voice_es: str = "es-US-Neural2-A"
     static_dir: str = str(ROOT / "web" / "dist")
@@ -122,5 +125,10 @@ def load_settings() -> Settings:
         openai_model=env("OPENAI_MODEL") or "gpt-4.1-mini",
         gemini_api_key=(env("GEMINI_API_KEY") or "").strip() or None,
         gemini_model=(env("GEMINI_MODEL") or "").strip() or DEFAULT_GEMINI_MODEL,
+        tts_provider=env("TTS_PROVIDER") or "Google",
+        transcription_provider=env("TRANSCRIPTION_PROVIDER") or "Google",
+        speech_model=env("SPEECH_MODEL") or "telephony",
+        voice_en=env("TTS_VOICE_EN") or "en-US-Neural2-F",
+        voice_es=env("TTS_VOICE_ES") or "es-US-Neural2-A",
         static_dir=env("PAWLINE_STATIC_DIR") or str(ROOT / "web" / "dist"),
     )

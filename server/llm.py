@@ -1847,6 +1847,26 @@ _UNSCHEDULED_CALLBACK_RE = re.compile(
 )
 
 
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:https?://|mailto:)[^)]+\)")
+_MD_HEADING_RE = re.compile(r"(?:^|\n)\s*#{1,6}\s+")
+_MD_BULLET_RE = re.compile(r"(?:^|\n)\s*(?:[-*+•]\s+|\d+\.\s+)")
+_MD_FENCE_RE = re.compile(r"```[a-zA-Z0-9_-]*")
+
+
+def clean_spoken_text(text: str) -> str:
+    """Strip markdown formatting so TTS never speaks asterisks, backticks, or hashes aloud."""
+    if not text:
+        return ""
+    cleaned = _MD_LINK_RE.sub(r"\1", text)
+    cleaned = _MD_FENCE_RE.sub(" ", cleaned)
+    cleaned = _MD_HEADING_RE.sub(" ", cleaned)
+    cleaned = _MD_BULLET_RE.sub(" ", cleaned)
+    cleaned = cleaned.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
+    cleaned = re.sub(r"(?<!\d)\*|\*(?!\d)", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.strip()
+
+
 def _scrub_unscheduled_callback_promise(text: str, es: bool) -> str:
     """Never let an optional LLM promise an unscheduled vet callback (e.g. 'within 30 minutes')."""
     if not text or not _UNSCHEDULED_CALLBACK_RE.search(text):
@@ -1904,7 +1924,7 @@ class _ModelEngine(MockTriageEngine):
                      handoff_before: dict | None, owed: bool) -> AgentTurn:
         if not s.handoff and not s.transfer_pending and (s.case or {}).get("tier") == "CRITICAL_ER":
             return self.complete_transfer(s, tools)
-        reply = _scrub_unscheduled_callback_promise(reply.strip(), s.is_spanish)
+        reply = clean_spoken_text(_scrub_unscheduled_callback_promise(reply.strip(), s.is_spanish))
         turn = AgentTurn()
         turn.say(reply or ("Un momento, por favor." if s.is_spanish else "One moment, please."))
         if owed and s.transfer_pending and s.handoff is handoff_before:
