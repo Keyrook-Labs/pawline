@@ -54,7 +54,7 @@ def clock() -> FakeClock:
 
 
 def make_settings(tmp_path: Path, **kw) -> Settings:
-    base = dict(db_path=str(tmp_path / "pawline-test.db"), static_dir=str(tmp_path / "no-static"))
+    base = dict(db_path=str(tmp_path / "pawline-test.db"), end_playback_grace_seconds=0.05, static_dir=str(tmp_path / "no-static"))
     base.update(kw)
     return Settings(**base)
 
@@ -869,6 +869,7 @@ def test_webrtc_token_issued_when_configured(tmp_path, clock):
         r = c.get("/api/twilio/token", headers={"Referer": "http://testserver/console"})
         assert r.status_code == 200
         body = r.json()
+        assert r.headers["cache-control"] == "no-store"
         assert body["token"].count(".") == 2 and body["identity"].startswith("pawline-web-")
         clock.advance(3600)
         assert c.app.state.limiter.allow("testclient")[0]
@@ -1702,11 +1703,11 @@ def test_reference_api_needs_no_console_key_and_opens_no_session(tmp_path, clock
 
 
 def test_server_and_web_package_are_version_2_15_0(client):
-    assert client.get("/api/health").json()["version"] == "2.15.0"
+    assert client.get("/api/health").json()["version"] == "2.15.1"
     for name in ("package.json", "package-lock.json"):
         package = json.loads((DEMO_TS.parents[2] / name).read_text(encoding="utf-8"))
-        assert package["version"] == "2.15.0"
-        assert package.get("packages", {}).get("", package)["version"] == "2.15.0"
+        assert package["version"] == "2.15.1"
+        assert package.get("packages", {}).get("", package)["version"] == "2.15.1"
 
 
 # =============================================================== v2.7 voice telemetry and preflight
@@ -1828,7 +1829,7 @@ def test_preflight_demo_is_deterministic_and_write_probe_leaves_no_rows(client):
     assert first.status_code == 200 and first.content == second.content
     assert first.headers["cache-control"] == "no-store"
     assert first.json() == {
-        "version": "2.15.0", "status": "demo", "webhookSignature": "disabled",
+        "version": "2.15.1", "status": "demo", "webhookSignature": "disabled",
         "conversationRelay": {"path": "/ws/relay", "status": "registered", "simulator": "enabled"},
         "voiceSdk": "demo", "llm": {"requested": "auto", "active": "mock", "status": "demo"},
         "sqlite": {"write": "ok"}, "sms": "demo", "erTransfer": "fallback",
@@ -1855,7 +1856,7 @@ def test_preflight_reports_only_fixed_statuses_even_with_all_live_secrets(tmp_pa
         response = c.get("/api/preflight?token=never-echo-query", headers={"x-console-api-key": "never-echo-header"})
         assert response.status_code == 200
         assert response.json() == {
-            "version": "2.15.0", "status": "ready", "webhookSignature": "enforced",
+            "version": "2.15.1", "status": "ready", "webhookSignature": "enforced",
             "conversationRelay": {"path": "/ws/relay", "status": "registered", "simulator": "disabled"},
             "voiceSdk": "configured", "llm": {"requested": provider, "active": provider, "status": "configured"},
             "sqlite": {"write": "ok"}, "sms": "configured", "erTransfer": "configured",
@@ -2681,8 +2682,10 @@ def test_a_bottle_of_painkillers_is_an_emergency_without_counting(tmp_path, cloc
 
 
 def test_a_live_call_with_no_vet_line_does_not_stay_bridging(client):
-    out = phone_call(client, "My 10 kg dog ate three 800 mg ibuprofen tablets")
-    data = json.dumps(out["snap"]["handoff"]["handoffData"])
+    with client.websocket_connect("/ws/relay") as ws:
+        ws.send_json(setup_frame(PHONE_SID, from_=CALLER))
+        collect(ws)
+        data = say(ws, "My 10 kg dog ate three 800 mg ibuprofen tablets", stop_on_end=True)[-1]["handoffData"]
     x = client.post("/twiml/handoff", data={"CallSid": PHONE_SID, "HandoffData": data}).text
     assert "I couldn't connect you" in x
     handoff = client.get(f"/api/sessions/{PHONE_SID}").json()["handoff"]
@@ -2969,3 +2972,101 @@ def test_v263_micro_p1_closures(tmp_path, clock):
         "He also ate one square of milk chocolate",
     )
     assert s_add.case is not None and s_add.case["toxin"] == "baking_chocolate" and s_add.case["doseMgKg"] == 39.0
+
+
+@pytest.mark.parametrize("bad", ["my PIN is 24090", "my PIN is 2409 mg", "my code is 2a4b0c9", "PIN 2 4 0 9 1"])
+def test_spoken_pin_must_be_exact_and_not_a_measurement(bad):
+    assert parse_utterance(bad).pin is None
+
+
+def test_spoken_pin_and_exposure_share_one_turn_without_changing_species(tmp_path, clock):
+    s, turn = engine_case(tmp_path, clock, "My PIN is 2409 and my cat chewed an Easter lily")
+    assert s.pet is None and s.case["species"] == "cat" and s.transfer_pending
+    assert s.case["tier"] == "CRITICAL_ER" and "Biscuit" not in turn.text
+    s, _ = engine_case(tmp_path, clock, "My PIN is 2409 and he ate three bars of dark chocolate")
+    assert s.pet_verified and s.case["doseMgKg"] == 57
+
+
+def test_atomic_pin_attempts_on_two_connections(tmp_path, clock):
+    from concurrent.futures import ThreadPoolExecutor
+    path = str(tmp_path / "shared-pin.db")
+    stores = [Database(path), Database(path)]
+    for db in stores:
+        db.pin_state("shared")
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda i: stores[i % 2].attempt_pin("shared", "0000", clock(), 5, 60), range(8)))
+        assert sorted(n for _, n, _ in results) == [1, 2, 3, 4, 5, 5, 5, 5]
+        assert all(not db.conn.in_transaction for db in stores)
+    finally:
+        for db in stores:
+            db.close()
+
+
+def test_outbound_pin_lock_follows_person_survives_reset_and_expires(tmp_path, clock):
+    app = create_app(make_settings(tmp_path), clock=clock)
+    person = "+12065550123"
+    with TestClient(app) as c:
+        with c.websocket_connect("/ws/relay") as ws:
+            ws.send_json({**setup_frame("phone-out", from_="+12065550100"), "to": person, "direction": "outbound-api"})
+            collect(ws)
+            for digit in ("22", "²"):
+                ws.send_json({"type": "dtmf", "digit": digit})
+            for _ in range(5):
+                enter_pin(ws, "0000")
+        assert c.post("/api/sessions/phone-out/reset").json()["removed"]
+        clock.advance(59.8)
+        with c.websocket_connect("/ws/relay") as ws:
+            ws.send_json(setup_frame("phone-return", from_=person[1:]))
+            assert "temporarily locked" in text_of(collect(ws))
+            s = app.state.registry.latest()
+            assert s.snapshot(clock())["pin"]["lockedFor"] == 1 and s.pet is None
+            assert "locked for 1 seconds" in text_of(enter_pin(ws, BISCUIT_PIN))
+            clock.advance(0.2)
+            assert s.snapshot(clock())["pin"]["remaining"] == 5
+            assert "Biscuit" in text_of(enter_pin(ws, BISCUIT_PIN))
+            assert all(f["data"]["digit"] == "•" for f in s.frames if f["data"]["type"] == "dtmf")
+            assert all(BISCUIT_PIN not in row["args"] for row in app.state.db.tool_calls(s.session_id))
+        assert app.state.db.pin_state("caller:+12065550100")["failures"] == 0
+
+
+@pytest.mark.parametrize("outbound", [True, False])
+def test_sms_destination_is_human_and_sent_once_per_revision(tmp_path, clock, outbound, caplog):
+    r, s = runner_for(tmp_path, clock, twilio_account_sid="fixture-account", twilio_auth_token="fixture-token",
+                      twilio_from_number="+12065550000")
+    s.mode, s.outbound = "twilio", outbound
+    s.caller, s.called = "+12065550100", "+12065550101"
+    attempts = []
+
+    def send(to, body):
+        attempts.append(to)
+        raise RuntimeError("private-provider-request")
+
+    r.sms_sender = send
+    r.call("calculate_toxin_risk", {"toxin": "dark_chocolate", "amount": 1, "species": "dog", "weight_kg": 18})
+    r.call("create_or_update_triage_case")
+    for _ in range(2):
+        assert r.call("send_sms_care_card", {"to": "+12065550102"})["status"] == "failed"
+    assert attempts == [s.called if outbound else s.caller] and len(s.sms) == 1
+    assert "private-provider-request" not in caplog.text and "fixture-token" not in repr(r.settings)
+
+
+@pytest.mark.parametrize("override", [
+    {"db_path": ":memory:"}, {"public_base_url": "http://example.test"}, {"twilio_auth_token": "   "},
+    {"er_vet_number": "invalid"}, {"er_vet_number": None},
+])
+def test_preflight_cannot_claim_live_ready_with_broken_local_config(tmp_path, override):
+    config = {"validate_signature": True, "twilio_auth_token": "fixture-token",
+              "er_vet_number": "+12065550101", "public_base_url": "https://example.test"} | override
+    with TestClient(create_app(make_settings(tmp_path, **config))) as c:
+        data = c.get("/api/preflight").json()
+    assert data["status"] == "degraded"
+    if "db_path" in override:
+        assert data["sqlite"] == {"wal": False, "write": "ok"}
+    if "er_vet_number" in override:
+        assert data["erTransfer"] == "fallback"
+
+
+def test_non_object_handoff_uses_the_relay_failure_path(client):
+    response = client.post("/twiml/handoff", data={"HandoffData": "[1]", "ErrorCode": "64001"})
+    assert response.status_code == 200 and "<Hangup" in response.text and "<Dial" not in response.text

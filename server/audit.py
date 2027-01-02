@@ -41,7 +41,9 @@ HIDDEN_RE = re.compile(
     "\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
 )
 GEMINI_KEY_RE = re.compile(r"AIza[A-Za-z0-9_-]{35,}")
-GEMINI_KEY_FIELDS = {"geminiapikey", "xgoogapikey"}
+CREDENTIAL_FIELDS = {"geminiapikey", "xgoogapikey", "authorization", "apikey", "xapikey", "authtoken",
+                     "twilioauthtoken", "accesstoken", "clientsecret", "apisecret", "xconsoleapikey"}
+BEARER_RE = re.compile(r"(?i:\bbearer\s+[\w.~+/=-]+)")
 
 _SEP = r"[\s,.-]{0,2}"
 _WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|cero|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)"
@@ -132,7 +134,7 @@ def scrub_gemini_credentials(value: Any, api_key: str | None = None) -> Any:
         if api_key:
             text = text.replace(api_key, MASK)
         folded = unicodedata.normalize("NFKC", HIDDEN_RE.sub("", text))
-        masked = GEMINI_KEY_RE.sub(MASK, folded)
+        masked = BEARER_RE.sub(MASK, GEMINI_KEY_RE.sub(MASK, folded))
         if api_key:
             masked = masked.replace(api_key, MASK)
         return masked if masked != folded else text
@@ -141,7 +143,7 @@ def scrub_gemini_credentials(value: Any, api_key: str | None = None) -> Any:
         if isinstance(item, str):
             return scrub_text(item)
         if isinstance(item, dict):
-            return {scrub_text(k): MASK if re.sub(r"[-_]", "", k.lower()) in GEMINI_KEY_FIELDS
+            return {scrub_text(k): MASK if re.sub(r"[-_ ]", "", HIDDEN_RE.sub("", k).lower()) in CREDENTIAL_FIELDS
                     else walk(v) for k, v in item.items()}
         if isinstance(item, (list, tuple)):
             return [walk(v) for v in item]
@@ -173,7 +175,7 @@ def entered_pins(s: CallSession) -> set[str]:
     """Every full PIN tried on this call, right or wrong."""
     tried = (HIDDEN_RE.sub("", str(t["args"].get("pin", ""))).strip()
              for t in s.tools if t["name"] == "lookup_pet_record")
-    return {pin for pin in tried if len(pin) >= 4 and pin.isdigit()}
+    return s.attempted_pins | {pin for pin in tried if len(pin) >= 4 and pin.isdigit()}
 
 
 def name_patterns(names: Iterable[str], glued: bool) -> list[re.Pattern[str]]:

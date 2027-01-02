@@ -76,9 +76,9 @@ PHONE_SID = "CA" + "0123456789abcdef" * 2
 VET_LINE = "+12065550111"
 CALLER = "+12065550100"
 DEMO_CLINIC_TEXT = ("Lake Union 24/7", "Harborview", "Metro Veterinary", "Fairview", "Pier Street", "Meridian Ave", "LKU-", "MVS-")
-PHONE_OR_TOKEN = re.compile(r"\+\d{8,15}|\b\d{3}[-. ]\d{3}[-. ]\d{4}\b|\b(?:AC|SK|CA)[0-9a-f]{32}\b|\bsk-[\w-]{16,}")
+PHONE_OR_TOKEN = re.compile(r"\+\d{8,15}|\b\d{3}[-. ]\d{3}[-. ]\d{4}\b|\b(?:AC|SK|CA)[0-9a-f]{32}\b|\bsk-[\w-]{16,}|AIza[\w-]{35,}")
 # Screenshots must never reach a real provider, whatever the shell exports.
-PRIVATE_ENV = ("TWILIO_", "ANTHROPIC_", "OPENAI_", "CONSOLE_API_KEY", "PUBLIC_BASE_URL", "ER_VET_NUMBER", "PAWLINE_CLINIC")
+PRIVATE_ENV = ("TWILIO_", "GEMINI_", "ANTHROPIC_", "OPENAI_", "CONSOLE_API_KEY", "PUBLIC_BASE_URL", "ER_VET_NUMBER", "PAWLINE_CLINIC")
 
 LAYOUT_PROBE = r"""
 (() => {
@@ -346,9 +346,14 @@ async def toxin_guide(cdp: CDP, name: str) -> dict:
     return out
 
 
+def private_contact_issues(text: str) -> list[str]:
+    # The public poison-control hotline is deliberately preserved in emergency instructions.
+    return ["unmasked phone or token"] if any(m != "888-426-4435" for m in PHONE_OR_TOKEN.findall(text)) else []
+
+
 async def audit_export(cdp: CDP, name: str, folder: Path) -> dict:
     await click(cdp, '[aria-label="Protocol Inspector"]')
-    await click_text(cdp, ".drawer", "Export Audit Log (.json)")
+    await click_text(cdp, ".drawer", "Export audit JSON")
     path = await download(cdp, folder, "pawline-audit-*.json")
     await screenshot(cdp, TMP / f"{name}-inspector.png")
     await click_text(cdp, ".drawer", "Close", 0.3)
@@ -356,9 +361,10 @@ async def audit_export(cdp: CDP, name: str, folder: Path) -> dict:
     data = json.loads(raw)
     # Server-side redaction: PINs and phone numbers are masked (the clinic record itself stays in the file).
     bad = [f"PIN {EXPECTED[name]['pin']}"] if re.search(rf"(?<![\d.]){EXPECTED[name]['pin']}(?![\d.])", raw) else []
-    bad += [f"phone or token {m}" for m in PHONE_OR_TOKEN.findall(raw)]
+    bad += private_contact_issues(raw)
     bad += [f"owner {n}" for n in EXPECTED[name]["owner"] if re.search(rf"\b{n}\b", raw, re.IGNORECASE)]
-    if data["schema"] != "pawline.audit/v1" or data["app"]["version"] != "2.7.0" or data["sbar"]["acuity"] != "RED":
+    version = json.loads((ROOT / "web/package.json").read_text())["version"]
+    if data["schema"] != "pawline.audit/v1" or data["app"]["version"] != version or data["sbar"]["acuity"] != "RED":
         bad.append("unexpected audit content")
     timing = data.get("voiceTelemetry", {})
     if timing.get("heardOnlyRollbackCount") != 2 or timing.get("summary", {}).get("speechEndToFirstTokenMs", {}).get("count") != 2:
@@ -372,7 +378,7 @@ def check_sbar(name: str, path: Path) -> dict:
     text = path.read_text(encoding="utf-8")
     want = EXPECTED[name]
     bad = [f"private value {v}" for v in (want["pin"], *want["owner"]) if re.search(rf"\b{v}\b", text)]
-    bad += [f"phone or token {m}" for m in PHONE_OR_TOKEN.findall(text)]
+    bad += private_contact_issues(text)
     bad += [f"missing {part!r}" for part in (want["sbar"], "Never induce emesis", "Merck", "**ETA:**", "## Timeline", "UTC", "p50 / p95")
             if part not in text]
     return {"file": path.name, "bytes": len(text.encode()), "bad": bad}

@@ -10,7 +10,7 @@ export interface PreflightSnapshot {
   conversationRelay: { path: string; status: string; simulator: string };
   voiceSdk: string;
   llm: { requested: string; active: string; status: string };
-  sqlite: { write: string };
+  sqlite: { write: string; wal?: boolean };
   sms: string;
   erTransfer: string;
 }
@@ -90,9 +90,9 @@ export function Inspector(p: Props & { initialHideTokens?: boolean }) {
     setPreflightBusy(true);
     try {
       const r = await fetch("/api/preflight", { cache: "no-store" });
-      if (r.ok) setPreflight((await r.json()) as PreflightSnapshot);
+      setPreflight(r.ok ? await r.json() : null);
     } catch {
-      /* offline or test environment without server */
+      setPreflight(null);
     } finally {
       setPreflightBusy(false);
     }
@@ -135,7 +135,7 @@ export function Inspector(p: Props & { initialHideTokens?: boolean }) {
   const checks = preflight ? [
     { label: "HMAC", value: preflight.webhookSignature, state: preflight.webhookSignature === "enforced" ? "ok" : "warn" },
     { label: "WSS", value: preflight.conversationRelay?.path, state: preflight.conversationRelay?.status === "registered" ? "ok" : "bad" },
-    { label: "SQLite WAL", value: preflight.sqlite?.write, state: preflight.sqlite?.write === "ok" ? "ok" : "bad" },
+    { label: "SQLite WAL", value: preflight.sqlite?.wal === false ? "off" : preflight.sqlite?.write, state: preflight.sqlite?.wal !== false && preflight.sqlite?.write === "ok" ? "ok" : "bad" },
     { label: "LLM", value: `${preflight.llm?.active} (${preflight.llm?.status})`, state: preflight.llm?.status === "configured" ? "ok" : "warn" },
     { label: "Voice SDK", value: preflight.voiceSdk, state: preflight.voiceSdk === "configured" ? "ok" : "warn" },
     { label: "SMS", value: preflight.sms, state: preflight.sms === "configured" ? "ok" : "warn" },

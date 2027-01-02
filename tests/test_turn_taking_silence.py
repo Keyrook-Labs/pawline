@@ -286,6 +286,7 @@ async def test_phone_timer_waits_for_both_speakers_to_finish(make_app):
 async def test_speaker_events_and_interim_prompts_cannot_postpone_owed_transfer(make_app):
     async with make_app(0.1) as app, websocket(app, "/ws/relay") as relay:
         app.state.settings.transfer_hold_seconds = 0.2
+        app.state.settings.end_playback_grace_seconds = 0.15
         await setup(relay, "CA" + "b2" * 16)
         await prompt(relay, "My cat ate an Easter lily petal")
         session = app.state.registry.latest()
@@ -312,7 +313,7 @@ async def test_speaker_events_and_interim_prompts_cannot_postpone_owed_transfer(
 async def test_live_handoff_end_waits_for_agent_speaking_off_and_falls_back(make_app):
     async with make_app(0.0) as app:
         app.state.settings.end_playback_grace_seconds = 0.25
-        # 1. Deferred end flushes immediately on agentSpeaking="off"
+        # 1. Deferred end flushes on agentSpeaking="off"
         async with websocket(app, "/ws/relay") as relay:
             await setup(relay, "CA" + "e1" * 16)
             await verify_pet(relay, "6280")
@@ -335,3 +336,77 @@ async def test_live_handoff_end_waits_for_agent_speaking_off_and_falls_back(make
             end = await relay.receive()
             assert end["type"] == "end" and json.loads(end["handoffData"])["reason"] == "er_vet_handoff"
 
+
+def speaker(value, name="agentSpeaking"):
+    return {"type": "info", "name": name, "value": value}
+
+
+@pytest.mark.parametrize("trigger", ["prompt", "dtmf", "timeout"])
+async def test_closing_playback_can_start_after_text_and_ends_once(make_app, trigger):
+    async with make_app() as app, websocket(app, "/ws/relay") as relay:
+        app.state.settings.transfer_hold_seconds = 0.1 if trigger == "timeout" else 5
+        await setup(relay, "phone-late")
+        await prompt(relay, "My cat ate an Easter lily petal")
+        relay.send({"type": "error", "description": "dropout"})
+        if trigger == "prompt":
+            await prompt(relay, "She drank the vase water")
+        elif trigger == "dtmf":
+            await verify_pet(relay, "6280")
+        else:
+            await relay.speech()
+        relay.send(speaker("off"))  # orphan from an earlier utterance
+        relay.send(speaker("on"))
+        relay.send(speaker("on"))
+        relay.send(speaker("on", "clientSpeaking"))
+        relay.send(speaker("off", "clientSpeaking"))
+        relay.send({"type": "setup", "callSid": "duplicate"})
+        relay.send({"type": "error"})
+        await relay.no_frame(0.05)
+        relay.send(speaker("off"))
+        assert (await relay.receive())["type"] == "end"
+        relay.send(speaker("off"))
+        relay.send({"type": "interrupt"})
+        await relay.no_frame()
+        session = app.state.registry.latest()
+        assert session.session_id == "phone-late" and not session.voice_telemetry.error_recoveries
+        assert not session.voice_telemetry.barge_ins
+
+
+@pytest.mark.parametrize("hangup", [True, False])
+@pytest.mark.parametrize("stage", ["hold", "playback", "sent"])
+async def test_phone_disconnect_cancels_only_undispatched_transfers(make_app, hangup, stage):
+    async with make_app() as app:
+        async with websocket(app, "/ws/relay") as relay:
+            await setup(relay, "phone-close")
+            await prompt(relay, "My cat ate an Easter lily petal")
+            if stage != "hold":
+                await prompt(relay, "She drank the vase water")
+            if stage == "sent":
+                relay.send({"type": "interrupt", "utteranceUntilInterrupt": "Okay"})
+                assert (await relay.receive())["type"] == "end"
+            if hangup:
+                relay.send({"type": "hangup"})
+        session = app.state.registry.latest()
+        assert session.status == ("handoff" if stage == "sent" else "ended")
+        assert not session.transfer_pending
+        assert sum(f["data"]["type"] == "end" for f in session.frames) == int(stage == "sent")
+        if stage != "hold":
+            assert session.handoff["status"] == ("bridging" if stage == "sent" else "canceled")
+
+
+async def test_previous_speaker_off_then_new_on_preserves_original_deadline(make_app):
+    async with make_app() as app, websocket(app, "/ws/relay") as relay:
+        app.state.settings.end_playback_grace_seconds = 0.4
+        await setup(relay, "phone-previous")
+        relay.send(speaker("on"))
+        await prompt(relay, "My dog is having a seizure")
+        relay.send(speaker("off"))
+        relay.send(speaker("on"))
+        await relay.no_frame(0.24)
+        for _ in range(10):
+            relay.send(speaker("on"))
+            relay.send({"type": "error"})
+            await asyncio.sleep(0.025)
+        assert not relay.outbound.empty()
+        assert (await relay.receive())["type"] == "end"
+        await relay.no_frame()

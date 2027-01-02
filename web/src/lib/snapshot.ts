@@ -27,7 +27,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
   if (!s || typeof s.sessionId !== "string" || !s.sessionId) return null;
   const pinRaw = obj<Record<string, unknown>>(s.pin) ?? {};
   const pin: PinState = {
-    buffer: str(pinRaw.buffer).replace(/\D/g, "").slice(0, 4),
+    buffer: str(pinRaw.buffer).replace(/[^0-9•]/g, "").slice(0, 4),
     failures: num(pinRaw.failures),
     remaining: num(pinRaw.remaining, 5),
     lockedFor: Math.max(0, num(pinRaw.lockedFor)),

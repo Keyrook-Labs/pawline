@@ -103,3 +103,17 @@ def test_error_frame_redacts_gemini_key_and_partial_sid_before_truncation(tmp_pa
         assert "tok_secret" not in joined
         assert "[redacted]" in joined or "••" in joined
 
+
+
+def test_diagnostics_are_sanitized_before_frame_storage_and_export(tmp_path):
+    app = create_app(Settings(db_path=str(tmp_path / "errors.db"), llm_provider="mock"))
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/relay?sim=1") as ws:
+            ws.send_json(_setup("SIM-frame") | {"customParameters": {"Authorization": "opaque-private-value"}})
+            _collect(ws)
+            ws.send_json({"type": "error", "description": "Bearer private-token https://private.example/test",
+                          "headers": {"Other": "opaque-private-value"}})
+            _collect(ws)
+        for suffix in ("", "/audit"):
+            raw = client.get("/api/sessions/SIM-frame" + suffix).text
+            assert all(v not in raw for v in ("private-token", "private.example", "opaque-private-value"))

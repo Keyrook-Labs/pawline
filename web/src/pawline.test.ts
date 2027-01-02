@@ -380,6 +380,10 @@ describe("snapshot normalization", () => {
     expect(s.mode).toBe("twilio");
   });
 
+  it("preserves masked phone keypad progress", () => {
+    expect(normalizeSnapshot({ sessionId: "phone", pin: { buffer: "•••" } })?.pin.buffer).toBe("•••");
+  });
+
   it("parses console WebSocket messages", () => {
     expect(parseConsoleMessage('{"type":"waiting","sessionId":"x"}')).toBe("waiting");
     expect(parseConsoleMessage("not json")).toBeNull();
@@ -527,6 +531,21 @@ describe("console helpers", () => {
     expect(out).toContain("HMAC · enforced");
     expect(out).toContain("WSS · /ws/relay");
     expect(out).toContain("SQLite WAL · ok");
+  });
+
+  it("shows WAL disabled even when the probe can write", () => {
+    const out = html(createElement(Inspector, {
+      open: true, onClose: noop, frames: [], sessionId: null, consoleKey: "", onConsoleKey: noop,
+      onReset: noop, health: null,
+      initialPreflight: {
+        version: "test", status: "degraded", webhookSignature: "enforced",
+        conversationRelay: { path: "/ws/relay", status: "registered", simulator: "disabled" },
+        voiceSdk: "demo", llm: { requested: "auto", active: "mock", status: "demo" },
+        sqlite: { write: "ok", wal: false }, sms: "demo", erTransfer: "fallback",
+      },
+    }));
+    expect(out).toContain("SQLite WAL · off");
+    expect(out).toContain("DEGRADED");
   });
 
   it("SMS & vet handoff tab shows the phone preview and the whisper briefing", () => {

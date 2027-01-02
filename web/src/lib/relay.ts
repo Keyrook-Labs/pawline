@@ -24,6 +24,7 @@ export function interruptIfSpeaking(speaker: Pick<SimSpeaker, "interrupt">, rela
 
 export class SimRelay {
   private ws: WebSocket | null = null;
+  private cancelConnect: (() => void) | null = null;
 
   constructor(
     private readonly base: string,
@@ -37,7 +38,10 @@ export class SimRelay {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(`${this.base}${relayPath(this.demo)}`);
       this.ws = ws;
+      this.cancelConnect = () => reject(new Error("relay connection closed"));
       ws.onopen = () => {
+        if (this.ws !== ws) return;
+        this.cancelConnect = null;
         this.send({
           type: "setup",
           sessionId: "VX" + this.sessionId.slice(4, 36),
@@ -50,14 +54,22 @@ export class SimRelay {
         resolve();
       };
       ws.onerror = () => reject(new Error("relay connection failed"));
-      ws.onclose = () => this.handlers.onClose();
+      ws.onclose = () => {
+        if (this.ws !== ws) return;
+        this.cancelConnect?.();
+        this.cancelConnect = null;
+        this.ws = null;
+        this.handlers.onClose();
+      };
       ws.onmessage = (ev) => {
+        if (this.ws !== ws) return;
         let msg: Record<string, unknown>;
         try {
           msg = JSON.parse(String(ev.data));
         } catch {
           return;
         }
+        if (!msg || typeof msg !== "object") return;
         if (msg.type === "text") this.handlers.onText(String(msg.token ?? ""), msg.last === true, String(msg.lang ?? "en-US"));
         else if (msg.type === "language") this.handlers.onLanguage(String(msg.ttsLanguage ?? "en-US"));
         else if (msg.type === "end") {
@@ -108,29 +120,56 @@ export class SimRelay {
   }
 
   close(): void {
-    this.ws?.close();
+    const ws = this.ws;
     this.ws = null;
+    this.cancelConnect?.();
+    this.cancelConnect = null;
+    ws?.close();
   }
 }
 
+/** Reconnect only the read-only feed. Replaying a relay setup would create another call. */
 export function openConsoleFeed(
   base: string,
   sessionId: string,
   key: string | null,
   onSnapshot: (s: Snapshot) => void,
-  onStatus: (status: "open" | "waiting" | "closed" | "denied") => void,
-): WebSocket {
-  const ws = new WebSocket(`${base}/ws/console/${encodeURIComponent(sessionId)}`, consoleProtocols(key));
-  let opened = false;
-  ws.onopen = () => {
-    opened = true;
-    onStatus("open");
+  onStatus: (status: "open" | "waiting" | "retrying" | "closed" | "denied") => void,
+): { close(): void } {
+  const url = `${base}/ws/console/${encodeURIComponent(sessionId)}`;
+  let socket: WebSocket | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let attempts = 0;
+  function connect() {
+    const ws = new WebSocket(url, consoleProtocols(key));
+    socket = ws;
+    ws.onclose = (ev) => {
+      if (socket !== ws) return;
+      socket = null;
+      if (ev.code === 1008) return onStatus("denied");
+      if (attempts >= 3) return onStatus("closed");
+      retry = setTimeout(connect, 500 * 2 ** attempts++);
+      onStatus("retrying");
+    };
+    ws.onmessage = (ev) => {
+      if (socket !== ws) return;
+      const parsed = parseConsoleMessage(String(ev.data));
+      if (!parsed) return;
+      attempts = 0;
+      if (parsed === "waiting") onStatus("waiting");
+      else {
+        onStatus("open");
+        onSnapshot(parsed);
+      }
+    };
+  }
+  connect();
+  return {
+    close() {
+      clearTimeout(retry);
+      const ws = socket;
+      socket = null;
+      ws?.close();
+    },
   };
-  ws.onclose = (ev) => onStatus(!opened || ev.code === 1008 ? "denied" : "closed");
-  ws.onmessage = (ev) => {
-    const parsed = parseConsoleMessage(String(ev.data));
-    if (parsed === "waiting") onStatus("waiting");
-    else if (parsed) onSnapshot(parsed);
-  };
-  return ws;
 }

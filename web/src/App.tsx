@@ -81,7 +81,8 @@ export default function App() {
 
   const speaker = useRef(new SimSpeaker({ muted: DEFAULT_OS_VOICE_MUTED }));
   const relay = useRef<SimRelay | null>(null);
-  const feed = useRef<WebSocket | null>(null);
+  const feed = useRef<ReturnType<typeof openConsoleFeed> | null>(null);
+  const voiceAttempt = useRef<AbortController | null>(null);
   const call = useRef<TwilioCallHandle | null>(null);
   const recog = useRef<Recognition | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -161,6 +162,8 @@ export default function App() {
     relay.current = null;
     feed.current?.close();
     feed.current = null;
+    voiceAttempt.current?.abort();
+    voiceAttempt.current = null;
     call.current?.hangup();
     call.current = null;
     recog.current?.stop();
@@ -172,7 +175,8 @@ export default function App() {
 
   const subscribe = useCallback(
     (sessionId: string, accept: (s: Snapshot) => boolean = () => true) => {
-      const ws: WebSocket = openConsoleFeed(
+      const retryNotice = "Console offline. Reconnecting…";
+      const ws = openConsoleFeed(
         wsBase(),
         sessionId,
         consoleKey,
@@ -180,9 +184,15 @@ export default function App() {
           if (feed.current === ws && accept(s)) setSnap(s);
         },
         (st) => {
-          if (feed.current !== ws || st === "open" || st === "waiting") return; // a feed we closed ourselves is silent
-          if (st === "denied") setNotice("Console feed refused: set the operator console key in the Protocol Inspector.");
-          else if (sessionId === PSTN_FEED) setNotice("The live feed disconnected. Click Watch Live Calls to reconnect.");
+          if (feed.current !== ws) return;
+          if (st === "retrying") return setNotice(retryNotice);
+          if (st === "open" || st === "waiting") {
+            setNotice((prev) => prev === retryNotice ? null : prev);
+            if (st === "waiting" && sessionId === PSTN_FEED) setSnap(null);
+            return;
+          }
+          if (st === "denied") setNotice("Console refused. Check the operator key in Inspector.");
+          else setNotice("Console offline. Check the server and operator key.");
           if (sessionId === PSTN_FEED && lineRef.current === "watching") {
             setWatching(false);
             setLine("idle");
@@ -211,7 +221,11 @@ export default function App() {
         pendingEnd.current = data ? "handoff" : "ended";
       },
       onClose: () => {
-        if (relay.current === r && lineRef.current === "live" && !pendingEnd.current) setLine("ended");
+        if (relay.current === r && lineRef.current === "live" && !pendingEnd.current) {
+          teardown();
+          setLine("ended");
+          setNotice("Browser line disconnected. Answer again to start a new call.");
+        }
       },
     }, demo);
     relay.current = r;
@@ -221,9 +235,12 @@ export default function App() {
     setLine("connecting");
     try {
       await r.connect();
+      if (relay.current !== r || !r.open) return false;
       setLine("live");
       return true;
     } catch {
+      if (relay.current !== r) return false;
+      teardown();
       setNotice("Could not reach /ws/relay. Is the Pawline server running?");
       setStartedAt(null);
       setLine("idle");
@@ -258,17 +275,33 @@ export default function App() {
     setNotice(null);
     setVia("twilio");
     setLine("connecting");
+    setStartedAt(null);
+    setEndedAt(null);
+    const attempt = new AbortController();
+    voiceAttempt.current = attempt;
+    const reconnecting = "Twilio audio interrupted. Reconnecting…";
     try {
+      const handle = await startTwilioCall(attempt.signal, (failed) => {
+        if (voiceAttempt.current !== attempt) return;
+        teardown();
+        setLine("ended");
+        setNotice(failed ? "Twilio call failed. Check your connection and microphone." : null);
+      }, (connected) => {
+        if (voiceAttempt.current !== attempt) return;
+        if (!connected) return setNotice(reconnecting);
+        setNotice((prev) => prev === reconnecting ? null : prev);
+        setStartedAt((start) => start ?? Date.now());
+        setLine("live");
+      });
+      if (voiceAttempt.current !== attempt) return;
+      call.current = handle;
       subscribe(PSTN_FEED, isPhoneCall);
-      call.current = await startTwilioCall(() => setLine("ended"));
-      setStartedAt(Date.now());
-      setEndedAt(null);
-      setLine("live");
-    } catch (e) {
-      feed.current?.close();
+    } catch {
+      if (voiceAttempt.current !== attempt) return;
+      teardown();
       setVia(null);
       setLine("idle");
-      setNotice(`Twilio WebRTC unavailable (${(e as Error).message}). Answer Line runs the same relay protocol in-browser.`);
+      setNotice("Twilio WebRTC unavailable. Check the microphone and Voice SDK setup, or use Answer Line.");
     }
   }, [setLine, stopDemo, subscribe, teardown]);
 
@@ -289,6 +322,7 @@ export default function App() {
 
   const pressKey = useCallback(
     (d: string) => {
+      if (call.current) return call.current.dtmf(d);
       foley.current.dtmf(d);
       cutIn();
       relay.current?.dtmf(d);
@@ -300,7 +334,9 @@ export default function App() {
     async (step: number) => {
       setCueStep((s) => Math.max(s, step));
       if (step === 1) {
+        const current = relay.current;
         for (const d of scenario.pin) {
+          if (!current || current !== relay.current) return;
           pressKey(d);
           await sleep(220);
         }

@@ -223,6 +223,20 @@ class Database:
                 (key, failures, locked_until),
             )
 
+    def attempt_pin(self, key: str, pin: str, now: float, limit: int, duration: int) -> tuple[dict | None, int, float]:
+        """Serialize the read, check and update across simultaneous calls and SQLite connections."""
+        with self._lock, self.conn as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            state = self.pin_state(key)
+            until = state["locked_until"]
+            if until > now:
+                return None, state["failures"], until
+            pet = self.pet_by_pin(pin)
+            failures = 0 if pet else (0 if until else state["failures"]) + 1
+            until = now + duration if failures >= limit else 0.0
+            self.set_pin_state(key, failures, until)
+            return pet, failures, until
+
     # ---- clinics ----------------------------------------------------------
     def clinics(self) -> list[dict]:
         with self._lock:

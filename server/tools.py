@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import re
 import secrets
 import time
 from typing import Any, Callable
@@ -28,16 +30,7 @@ DIFF_FIELDS = ["doseMgKg", "tier", "erBayPriority", "erBayCode", "toxinName", "a
                "minutesReported", "petName", "weightKg", "alsoReported"]
 
 TOOL_SCHEMAS: list[dict] = [
-    {
-        "name": "lookup_pet_record",
-        "description": "Verify a caller's 4-digit clinic PIN and load the pet record (species, weight, allergies). "
-        "Locked for 60 s after 5 failed attempts.",
-        "parameters": {
-            "type": "object",
-            "properties": {"pin": {"type": "string", "description": "Exactly 4 digits"}},
-            "required": ["pin"],
-        },
-    },
+    # PIN verification is local. No provider is offered a record lookup or SMS destination.
     {
         "name": "calculate_toxin_risk",
         "description": "Deterministic mg/kg dose maths and triage tier for a pet toxin exposure. Always call this "
@@ -89,7 +82,7 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "send_sms_care_card",
         "description": "Text the caller a care card: case ID, exact mg/kg summary for the ER triage nurse, clinic "
         "address and what NOT to do en route.",
-        "parameters": {"type": "object", "properties": {"to": {"type": "string"}}},
+        "parameters": {"type": "object", "properties": {}},
     },
     {
         "name": "escalate_er_vet_handoff",
@@ -145,6 +138,14 @@ class ToolRunner:
         }
 
     # ------------------------------------------------------------------ core
+    def model_call(self, name: str, args: dict) -> dict:
+        if not any(tool["name"] == name for tool in TOOL_SCHEMAS) or self.session.handoff:
+            raise ValueError("tool unavailable")
+        result = self.call(name, args)
+        if not result.get("ok"):
+            raise ToolError("model tool failed")
+        return result
+
     def call(self, name: str, args: dict | None = None) -> dict:
         args = dict(args or {})
         if name not in self._impl:
@@ -164,6 +165,11 @@ class ToolRunner:
             latency = round((ended - t0) * 1000, 2)
             if self.timing:
                 self.timing.record_tool(t0, ended)
+        if name == "lookup_pet_record":
+            pin = str(args.get("pin", "")).strip()
+            if re.fullmatch("[0-9]{4}", pin):
+                self.session.attempted_pins.add(pin)
+            args = {"pin": "••••"}
         entry_id = self.db.log_tool_call(self.session.session_id, name, args, result, latency, ok)
         self.session.tools.append(
             {"id": entry_id, "name": name, "args": args, "result": result, "latencyMs": latency, "ok": ok,
@@ -176,29 +182,16 @@ class ToolRunner:
         pin = str(args.get("pin", "")).strip()
         s = self.session
         now = self.clock()
-        state = self.db.pin_state(s.pin_key)
-        failures, locked_until = state["failures"], state["locked_until"]
-        if locked_until and now < locked_until:
-            s.pin_failures, s.pin_locked_until = failures, locked_until
-            return {"ok": False, "found": False, "locked": True, "retryInSeconds": int(round(locked_until - now)),
-                    "attemptsRemaining": 0}
-        if locked_until and now >= locked_until:
-            failures, locked_until = 0, 0.0
-        if not (len(pin) == 4 and pin.isdigit()):
+        if not re.fullmatch("[0-9]{4}", pin):
             raise ToolError("PIN must be exactly 4 digits")
-        pet = self.db.pet_by_pin(pin)
+        pet, failures, locked_until = self.db.attempt_pin(s.pin_key, pin, now, PIN_MAX_FAILURES, PIN_LOCKOUT_SECONDS)
+        s.pin_failures, s.pin_locked_until = failures, locked_until
         if pet is None:
-            failures += 1
-            if failures >= PIN_MAX_FAILURES:
-                locked_until = now + PIN_LOCKOUT_SECONDS
-            self.db.set_pin_state(s.pin_key, failures, locked_until)
-            s.pin_failures, s.pin_locked_until = failures, locked_until
             return {
-                "ok": False, "found": False, "locked": bool(locked_until), "attemptsRemaining": max(0, PIN_MAX_FAILURES - failures),
-                "retryInSeconds": PIN_LOCKOUT_SECONDS if locked_until else 0,
+                "ok": False, "found": False, "locked": bool(locked_until),
+                "attemptsRemaining": max(0, PIN_MAX_FAILURES - failures),
+                "retryInSeconds": math.ceil(locked_until - now) if locked_until else 0,
             }
-        self.db.set_pin_state(s.pin_key, 0, 0.0)
-        s.pin_failures, s.pin_locked_until = 0, 0.0
         public = {
             "name": pet["name"], "species": pet["species"], "breed": pet["breed"], "sex": pet["sex"],
             "weightLb": pet["weight_lb"], "weightKg": pet["weight_kg"], "age": pet["age_label"],
@@ -534,16 +527,18 @@ class ToolRunner:
     def send_sms_care_card(self, args: dict) -> dict:
         s = self.session
         body = self.care_card_body()
-        # Only a phone call sends real texts. A browser-simulator caller is anonymous, and a model could be talked
-        # into passing any number as `to`, so that line only ever gets the preview.
-        to = (args.get("to") or s.caller) if s.mode == "twilio" else None
+        # A retry after a model error must not redeliver an already issued revision.
+        if s.sms and s.sms[-1]["revision"] == s.case["revision"]:
+            return {"ok": True, **s.sms[-1]}
+        # Only the human leg of a phone call is eligible. Never take a destination from the model.
+        to = s.person if s.mode == "twilio" and re.fullmatch(r"\+[1-9][0-9]{7,14}", s.person or "") else None
         status, sid = "preview", None
         if to and self.settings.sms_configured:
             try:
                 sid = self._send_twilio_sms(to, body)
                 status = "sent"
-            except Exception as exc:  # network/Twilio errors must never break the call
-                log.warning("SMS send failed: %s", exc)
+            except Exception:  # provider exceptions can include credentials and account URLs
+                log.warning("SMS send failed")
                 status = "failed"
         c = s.case or {}
         self.db.log_sms(s.session_id, c.get("caseId"), c.get("revision"), to, body, status, sid)
@@ -743,7 +738,11 @@ def tool_schemas_openai() -> list[dict]:
 
 def model_tool_result(result: dict) -> dict:
     """Trim bulky fields before handing a tool result back to an LLM."""
-    return {k: v for k, v in result.items() if k not in {"bands", "disclaimer", "formula", "checklist", "sources"}}
+    trimmed = {k: v for k, v in result.items()
+               if k not in {"bands", "disclaimer", "formula", "checklist", "sources", "sid", "handoffData", "to"}}
+    if "case" in trimmed:
+        trimmed["case"] = {k: v for k, v in trimmed["case"].items() if k != "owner"}
+    return trimmed
 
 
 def compact(result: dict) -> str:

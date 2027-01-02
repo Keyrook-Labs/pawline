@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,7 +27,7 @@ class Settings:
     allow_simulator: bool = True
     trust_proxy: bool = False
     allowed_origins: list[str] = field(default_factory=list)
-    console_api_key: str | None = None
+    console_api_key: str | None = field(default=None, repr=False)
     token_rate_limit_per_hour: int = 10
     # Silence after the feline-lily exposure question before the call is transferred anyway.
     transfer_hold_seconds: float = 45.0
@@ -34,19 +35,19 @@ class Settings:
     # Bounded grace wait for live ConversationRelay agentSpeaking="off" before sending `end`.
     end_playback_grace_seconds: float = 6.0
 
-    twilio_account_sid: str | None = None
-    twilio_auth_token: str | None = None
-    twilio_api_key: str | None = None
-    twilio_api_secret: str | None = None
-    twilio_twiml_app_sid: str | None = None
+    twilio_account_sid: str | None = field(default=None, repr=False)
+    twilio_auth_token: str | None = field(default=None, repr=False)
+    twilio_api_key: str | None = field(default=None, repr=False)
+    twilio_api_secret: str | None = field(default=None, repr=False)
+    twilio_twiml_app_sid: str | None = field(default=None, repr=False)
     twilio_from_number: str | None = None
     er_vet_number: str | None = None
     # Real clinics the line may name to a caller: inline JSON or a file path (see server/directory.py).
     clinic_directory: str | None = None
 
-    anthropic_api_key: str | None = None
+    anthropic_api_key: str | None = field(default=None, repr=False)
     anthropic_model: str = "claude-haiku-4-5"
-    openai_api_key: str | None = None
+    openai_api_key: str | None = field(default=None, repr=False)
     openai_model: str = "gpt-4.1-mini"
     gemini_api_key: str | None = field(default=None, repr=False)
     gemini_model: str = DEFAULT_GEMINI_MODEL
@@ -55,10 +56,23 @@ class Settings:
     voice_es: str = "es-US-Neural2-A"
     static_dir: str = str(ROOT / "web" / "dist")
 
+    def __post_init__(self) -> None:
+        for attr in ("twilio_account_sid", "twilio_auth_token", "twilio_api_key", "twilio_api_secret",
+                     "twilio_twiml_app_sid", "twilio_from_number", "er_vet_number"):
+            setattr(self, attr, (getattr(self, attr) or "").strip() or None)
+        if self.er_vet_number and not re.fullmatch(r"\+[1-9][0-9]{7,14}", self.er_vet_number):
+            self.er_vet_number = None
+
     @property
     def requested_llm_provider(self) -> str:
         provider = self.llm_provider.strip().lower() or "auto"
         return provider if provider in LLM_PROVIDERS else "unsupported"
+
+    @property
+    def valid_gemini_model(self) -> bool:
+        model = self.gemini_model.removeprefix("models/")
+        return bool(re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9._-]*", model) and ".." not in model
+                    and not (self.gemini_api_key and self.gemini_api_key in model))
 
     @property
     def sms_configured(self) -> bool:
@@ -79,7 +93,9 @@ class Settings:
 
 
 def load_settings() -> Settings:
-    env = os.environ.get
+    def env(name: str) -> str:
+        return os.environ.get(name, "").strip()
+
     origins = [o.strip().rstrip("/") for o in (env("ALLOWED_ORIGINS") or "").split(",") if o.strip()]
     return Settings(
         db_path=env("PAWLINE_DB_PATH") or str(ROOT / "data" / "pawline.db"),

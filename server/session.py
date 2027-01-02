@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import secrets
 import time
@@ -100,6 +101,7 @@ class CallSession:
     started_at: float = field(default_factory=time.time)
     llm: str = "mock"
 
+    attempted_pins: set[str] = field(default_factory=set, repr=False)
     pin_buffer: str = ""
     pin_failures: int = 0
     pin_locked_until: float = 0.0
@@ -137,8 +139,8 @@ class CallSession:
     # ---- identity -----------------------------------------------------------
     @property
     def pin_key(self) -> str:
-        if self.caller and re.fullmatch(r"\+?[0-9]{7,15}", self.caller) and self.mode == "twilio":
-            return f"caller:{self.caller}"
+        if self.mode == "twilio" and self.person and re.fullmatch(r"\+?[0-9]{7,15}", self.person):
+            return "caller:+" + self.person.lstrip("+")
         return f"session:{self.session_id}"
 
     @property
@@ -227,8 +229,9 @@ class CallSession:
 
     # ---- snapshot -----------------------------------------------------------
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
-        now = now or time.time()
-        locked_for = max(0, round(self.pin_locked_until - now)) if self.pin_locked_until else 0
+        now = time.time() if now is None else now
+        locked_for = max(0, math.ceil(self.pin_locked_until - now))
+        failures = 0 if self.pin_locked_until and not locked_for else self.pin_failures
         return {
             "sessionId": self.session_id,
             "mode": self.mode,
@@ -241,8 +244,8 @@ class CallSession:
             "llm": self.llm,
             "pin": {
                 "buffer": self.pin_buffer,
-                "failures": self.pin_failures,
-                "remaining": max(0, 5 - self.pin_failures),
+                "failures": failures,
+                "remaining": max(0, 5 - failures),
                 "lockedFor": locked_for,
                 "verified": self.pet_verified,
             },

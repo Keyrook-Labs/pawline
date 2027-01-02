@@ -216,8 +216,10 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         return Response(content=body, media_type="application/xml")
 
     async def send(ws: WebSocket, session: CallSession, frame: dict) -> None:
-        session.log_frame("out", frame)
         await ws.send_text(json.dumps(frame))
+        session.log_frame("out", frame)
+        if frame["type"] == "end" and "handoffData" in frame:
+            session.add_system("ConversationRelay end → <Connect action=/twiml/handoff> → ER DVM whisper")
 
     async def speak(ws: WebSocket, session: CallSession, text: str, timing: TurnTiming) -> None:
         entry = session.add_agent(text)
@@ -231,7 +233,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
             timing.agent_entry_id = entry["id"]
 
     async def apply_turn(
-        ws: WebSocket, session: CallSession, turn: AgentTurn, timing: TurnTiming, *, defer_end: bool = False
+        ws: WebSocket, session: CallSession, turn: AgentTurn, timing: TurnTiming
     ) -> dict | None:
         pending: list[str] = []
         deferred_end: dict | None = None
@@ -253,10 +255,9 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 if data:
                     frame["handoffData"] = json.dumps(data)
                     session.status = "handoff"
-                    session.add_system("ConversationRelay end → <Connect action=/twiml/handoff> → ER DVM whisper")
                 else:
                     session.status = "ended"
-                if defer_end:
+                if data and session.mode == "twilio":
                     deferred_end = frame
                 else:
                     await send(ws, session, frame)
@@ -283,7 +284,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 "Sigo en la línea si tiene alguna pregunta sobre los pasos a seguir."
                 if session.is_spanish else "I'm still here if you have any questions about the next steps."
             )
-        elif not session.pet_verified:
+        elif not session.pet_verified and session.pin_locked_until <= clock():
             context = "pin"
             text = (
                 "¿Sigue en la línea? Puede marcar el PIN de cuatro dígitos de su clínica o decirme qué comió su mascota."
@@ -327,6 +328,8 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         if raw:
             try:
                 handoff = json.loads(raw)
+                if not isinstance(handoff, dict):
+                    handoff = None
             except json.JSONDecodeError:
                 handoff = None
         case = stored_case(str((handoff or {}).get("caseId") or ""))
@@ -427,13 +430,34 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         pending_end: dict | None = None
         pending_end_deadline: float | None = None
         speakers: set[str] = set()
+        # An "off" from speech already in progress can precede the new closing line's "on".
+        previous_playback = False
+        settle_at: float | None = None
+        end_sent = False
+
+        async def play_turn(turn: AgentTurn, timing: TurnTiming) -> None:
+            nonlocal pending_end, pending_end_deadline, previous_playback
+            pending_end = await apply_turn(ws, session, turn, timing)
+            if pending_end is not None:
+                previous_playback = "agentSpeaking" in speakers
+                pending_end_deadline = loop.time() + max(0.05, settings.end_playback_grace_seconds)
+
+        async def finish_handoff() -> None:
+            nonlocal pending_end, pending_end_deadline, settle_at, end_sent
+            if pending_end is None:
+                return
+            await send(ws, session, pending_end)
+            end_sent = True
+            pending_end = pending_end_deadline = settle_at = None
+            await hub.publish(session)
+
         try:
             while True:
                 # Keep the timeout in the receive loop so it cannot race a turn or outlive the socket.
                 # An owed ER transfer has one deadline, even during speaker events or partial prompts.
                 if pending_end is not None:
                     transfer_deadline = None
-                    deadline = pending_end_deadline
+                    deadline = min(pending_end_deadline, settle_at) if settle_at else pending_end_deadline
                 else:
                     if session is None or session.status != "active" or not session.transfer_pending:
                         transfer_deadline = None
@@ -444,7 +468,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         deadline = idle_since + settings.silence_reprompt_seconds
                 try:
                     # A queued receive can finish without yielding to asyncio's timeout callback.
-                    if pending_end_deadline is not None and loop.time() >= pending_end_deadline:
+                    if pending_end is not None and loop.time() >= deadline:
                         raise TimeoutError
                     if transfer_deadline is not None and loop.time() >= transfer_deadline:
                         raise TimeoutError
@@ -452,19 +476,12 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         raw = await ws.receive_text()
                 except TimeoutError:
                     if pending_end is not None and session is not None:
-                        frame, pending_end, pending_end_deadline = pending_end, None, None
-                        await send(ws, session, frame)
-                        await hub.publish(session)
+                        await finish_handoff()
                     elif transfer_deadline is not None:
                         timing = TurnTiming("transferTimeout", timer(), timer)
                         session.add_system("No answer to the exposure question: transferring to the ER vet")
                         turn = await asyncio.to_thread(engine.complete_transfer, session, runner(session, store, timing))
-                        deferred = await apply_turn(
-                            ws, session, turn, timing, defer_end=(not sim and "agentSpeaking" in speakers)
-                        )
-                        if deferred is not None:
-                            pending_end = deferred
-                            pending_end_deadline = loop.time() + max(0.05, settings.end_playback_grace_seconds)
+                        await play_turn(turn, timing)
                     elif session is not None:
                         await idle_reprompt(ws, session, "timer")
                     idle_since = loop.time()
@@ -479,6 +496,11 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 msg = scrub_gemini_credentials(msg, settings.gemini_api_key)
                 typ = msg.get("type")
                 if typ == "setup":
+                    if session is not None:
+                        if sim:
+                            await ws.close(code=1008)
+                            return
+                        continue
                     requested = msg.get("callSid") or msg.get("sessionId")
                     if sim:
                         sid = simulator_session_id(requested)
@@ -494,10 +516,16 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                     if not demo and sid.startswith("SIM-DEMO-"):
                         sid = "SIM-" + sid[9:]
                     mode, caller = "sim" if sim else "twilio", msg.get("from")
+                    if any(v is not None and not isinstance(v, str) for v in (caller, msg.get("to"))):
+                        await ws.close(code=1008)
+                        return
                     session = CallSession(
                         session_id=sid, mode=mode, caller=caller, called=msg.get("to"), started_at=clock(),
                         llm=engine.name, demo=demo, outbound=str(msg.get("direction", "")).startswith("outbound"),
                     )
+                    if not sim:
+                        state = await asyncio.to_thread(store.pin_state, session.pin_key)
+                        session.pin_failures, session.pin_locked_until = state["failures"], state["locked_until"]
                     session.directory = clinics_dir.kind_for(clinic_directory, mode, str(session.person or ""), demo)
                     registry.create(session, track_latest=not demo)
                     session.log_frame("in", msg)
@@ -512,14 +540,18 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                 if not sim and typ == "info" and msg.get("name") in ("agentSpeaking", "clientSpeaking"):
                     speaker, value = msg["name"], msg.get("value")
                     if value == "on":
+                        if speaker == "agentSpeaking" and pending_end is not None and speaker not in speakers:
+                            settle_at = None
+                            previous_playback = False
                         speakers.add(speaker)
-                    elif value == "off":
+                    elif value == "off" and speaker in speakers:
                         speakers.discard(speaker)
                         idle_since = loop.time()
                         if speaker == "agentSpeaking" and pending_end is not None:
-                            frame, pending_end, pending_end_deadline = pending_end, None, None
-                            await send(ws, session, frame)
-                            await hub.publish(session)
+                            if previous_playback:
+                                settle_at = loop.time() + 0.20
+                            else:
+                                await finish_handoff()
                     continue
                 if typ == "prompt" and not msg.get("last", True):
                     session.log_frame("in", {"type": "prompt", "last": False})
@@ -528,12 +560,21 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         await hub.publish(session)
                         idle_since = loop.time()
                     continue
-                session.log_frame("in", msg)
+                if typ == "error":
+                    # Do not retain the unsanitized provider diagnostic in raw frames.
+                    desc = str(msg.get("description") or "line glitch")
+                    safe_desc = re.sub(
+                        r"https?://\S+|(?i:\bbearer\s+[\w.~+/=-]+)|AIza[0-9A-Za-z_-]{16,}|sk-[A-Za-z0-9_-]{8,}|(?:AC|CA|VX|SK|AP|SM)[0-9a-fA-F]{16,}|\+?[0-9]{7,15}",
+                        "[redacted]", desc,
+                    )[:120]
+                    code = msg.get("code") if isinstance(msg.get("code"), int) else None
+                    msg = {"type": "error", "code": code, "description": safe_desc}
+                session.log_frame("in", {"type": "dtmf", "digit": "•"} if typ == "dtmf" and not sim else msg)
                 if typ in ("hangup", "end"):
                     await ws.close()
                     break
                 # A final prompt can arrive just after the timeout sent end with a fixed handoff revision.
-                if session.status != "active" and typ in ("prompt", "dtmf"):
+                if end_sent or (session.status != "active" and typ in ("prompt", "dtmf")):
                     continue
                 had_partial = session.partial_prompt is not None
                 if typ in ("prompt", "dtmf", "interrupt"):
@@ -545,28 +586,18 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         session.add_caller(text, msg.get("lang"))
                         await hub.publish(session)
                         turn = await engine.handle_prompt_async(session, text, runner(session, store, timing))
-                        deferred = await apply_turn(
-                            ws, session, turn, timing, defer_end=(not sim and "agentSpeaking" in speakers)
-                        )
-                        if deferred is not None:
-                            pending_end = deferred
-                            pending_end_deadline = loop.time() + max(0.05, settings.end_playback_grace_seconds)
+                        await play_turn(turn, timing)
                     elif had_partial:
                         await hub.publish(session)
                 elif typ == "dtmf":
                     if had_partial:
                         await hub.publish(session)
                     timing = TurnTiming("dtmf", received, timer)
-                    digit = str(msg.get("digit", ""))[:1]
+                    digit = str(msg.get("digit", ""))
                     turn = await asyncio.to_thread(engine.on_dtmf, session, digit, runner(session, store, timing))
                     if turn is not None:
                         session.add_caller("Keyed clinic PIN ••••", kind="dtmf")
-                        deferred = await apply_turn(
-                            ws, session, turn, timing, defer_end=(not sim and "agentSpeaking" in speakers)
-                        )
-                        if deferred is not None:
-                            pending_end = deferred
-                            pending_end_deadline = loop.time() + max(0.05, settings.end_playback_grace_seconds)
+                        await play_turn(turn, timing)
                     else:
                         await hub.publish(session)
                 elif typ == "interrupt":
@@ -582,21 +613,14 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                         })
                         session.add_system(f"Barge-in: rolled back {chars} unread characters")
                     if pending_end is not None:
-                        frame, pending_end, pending_end_deadline = pending_end, None, None
-                        await send(ws, session, frame)
-                    await hub.publish(session)
+                        await finish_handoff()
+                    else:
+                        await hub.publish(session)
                 elif typ == "error":
-                    raw_desc = str(scrub_gemini_credentials(str(msg.get("description") or "line glitch"), settings.gemini_api_key))
-                    safe_desc = re.sub(
-                        r"https?://\S+|(?i:\bbearer\s+[\w.~+/=-]{8,})|AIza[0-9A-Za-z_-]{16,}|sk-[A-Za-z0-9_-]{8,}|\+?[0-9]{7,15}|(?:AC|CA|VX|SK|AP)[0-9a-fA-F]{16,}",
-                        "[redacted]",
-                        raw_desc,
-                    )[:120]
-                    code = msg.get("code") if isinstance(msg.get("code"), int) else None
                     session.add_system(f"Twilio error: {safe_desc}")
                     now_mono = timer()
                     can_recover = (
-                        session.status == "active"
+                        session.status == "active" and not session.transfer_pending
                         and (now_mono - session.last_error_recovery_at) >= 3.0
                         and session.consecutive_error_recoveries < 3
                     )
@@ -633,8 +657,15 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         finally:
             if session is not None:
                 publish = session.status == "active" or session.partial_prompt is not None
+                if not sim and session.handoff and not end_sent:
+                    # No Connect action was dispatched. A normal disconnect AFTER end belongs to Twilio.
+                    transfer.dial_finished(session, "canceled", "false", clock())
+                    session.status = "ended"
+                    publish = True
                 if session.status == "active":
                     session.status = "ended"
+                    if not sim:
+                        session.transfer_pending = False
                 session.partial_prompt = None
                 if publish:
                     await hub.publish(session)
@@ -687,7 +718,14 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         else:
             llm_status = "demo" if provider in {"mock", "auto"} else "fallback"
         writable = db.write_healthy()
-        degraded = not (writable and relay_registered) or signature == "missing-auth-token" or llm_status == "fallback"
+        wal = writable and db.journal_mode() == "wal"
+        secure_base = not settings.public_base_url or bool(re.fullmatch(
+            r"https://[^/?#@\s]+", settings.public_base_url.rstrip("/")
+        ))
+        if provider == "auto" and settings.gemini_api_key and not settings.valid_gemini_model and engine.name == "mock":
+            llm_status = "fallback"
+        degraded = (not (wal and relay_registered) or signature == "missing-auth-token" or llm_status == "fallback"
+                    or (signature == "enforced" and (not secure_base or not settings.er_vet_number)))
         return JSONResponse({
             "version": __version__,
             "status": "degraded" if degraded else "ready" if signature == "enforced" else "demo",
@@ -696,7 +734,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                                   "simulator": "enabled" if settings.allow_simulator else "disabled"},
             "voiceSdk": "configured" if settings.voice_sdk_configured else "demo",
             "llm": {"requested": provider, "active": engine.name, "status": llm_status},
-            "sqlite": {"write": "ok" if writable else "failed"},
+            "sqlite": {"write": "ok" if writable else "failed", **({"wal": False} if writable and not wal else {})},
             "sms": "configured" if settings.sms_configured else "demo",
             "erTransfer": "configured" if settings.er_vet_number else "fallback",
         }, headers={"Cache-Control": "no-store"})
@@ -763,7 +801,8 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
                             identity=identity, ttl=900)
         token.add_grant(VoiceGrant(outgoing_application_sid=settings.twilio_twiml_app_sid, incoming_allow=False))
         jwt = token.to_jwt()
-        return JSONResponse({"token": jwt if isinstance(jwt, str) else jwt.decode(), "identity": identity, "ttl": 900})
+        return JSONResponse({"token": jwt if isinstance(jwt, str) else jwt.decode(), "identity": identity, "ttl": 900},
+                            headers={"Cache-Control": "no-store"})
 
     @app.post("/api/call/outbound")
     async def outbound(request: Request) -> dict:
@@ -830,7 +869,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         if needs_key(session_id) and not console_key_ok(request.headers.get("x-console-api-key")):
             raise HTTPException(status_code=401, detail="console API key required")
         s = registry.get(session_id)
-        if s is not None and not s.demo:
+        if s is not None and s.mode == "sim" and not s.demo:
             db.set_pin_state(s.pin_key, 0, 0.0)
         return {"ok": True, "removed": registry.remove(session_id)}
 
